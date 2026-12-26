@@ -52,10 +52,12 @@ def score(d,experiments=()):
             if name=='Social v6':
                 assert np.array_equal(p,pred[name])
                 continue
-            assert name.startswith('v11 ') and not any(s['name']==name for s in metrics['results'])
+            assert name.startswith(('v11 ','v12 ')) and not any(s['name']==name for s in metrics['results'])
             metrics['results'].append(row)
         if 'training' in trial:
             metrics['auxiliary_training']={k:t['retained'] for k,t in trial['training'].items()}
+        if 'weak_cti' in trial:
+            metrics['weak_cti']=trial['weak_cti']
     metrics['results'].sort(key=lambda r:-r['correct'])
     assert ref['business_fp']==84
     for r in metrics['results']:

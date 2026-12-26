@@ -11,6 +11,7 @@ from collections import Counter
 import requests
 from bs4 import BeautifulSoup
 from atlas_snapshot import channel_list
+from security_topics import topic as classify_topic
 
 TOPICS={
     'Ransomware': r'\bransomware\b|вымогател',
@@ -36,7 +37,7 @@ def parse(body,handle,on_match=None):
         if not value:continue
         try:day=datetime.fromisoformat(date['datetime'].replace('Z','+00:00')).date().isoformat()
         except ValueError:continue
-        topic=next((t for t,p in PATTERNS if p.search(value)),None)
+        topic=classify_topic(value,PATTERNS)
         if not topic:continue
         fingerprint=hashlib.md5((handle+'/'+key).encode()).hexdigest()
         result[fingerprint]=(day,topic,len(value))

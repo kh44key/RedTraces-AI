@@ -6,7 +6,13 @@ services:
       - ./outputs/dashboard-static:/opt/desk/site:ro
       - ./scripts/dashboard-server.mjs:/opt/desk/server.mjs:ro
   redtraces-autodiscovery:
-    profiles: ["autodiscovery"]
+    command: ["python", "-u", "-m", "collectors.publisher_feeds", "cert", "bleeping", "hackernews", "kev", "msrc", "--apply", "--watch"]
+    environment:
+      SERPER_API_KEY: ""
+      GOOGLE_CSE_API_KEY: ""
+      AUTODISCOVERY_PROVIDER: publisher_feed
+    volumes:
+      - ./redtraces-core/collectors/publisher_feeds.py:/app/collectors/publisher_feeds.py:ro
   facebook:
     environment:
       REDTRACES_TELEGRAM_CHANNELS: ""

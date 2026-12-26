@@ -89,8 +89,7 @@ export function Ribbon({view,signals,go}:{view:string;signals:Signal[];go:Go}){
   risk:[n(s.kev.ransom),"KEV records with ransomware use","library"],
   iocs:[n(s.unique),"distinct normalized indicators","library"],
   confidence:[n(s.kev.linked),"CVE matches in KEV","library"],
-  discovery:["Paused","automatic discovery · archive only","library"],
-  autodiscovery:["Paused","automatic discovery · archive only","library"],
+  autodiscovery:[n(subset.length),"public discovery records","signals"],
   qualification:[n(s.telegram.public),"unique public handles","library"],
  };
  const info=context[view]||[n(s.kev.rows),"known exploited vulnerabilities","library"];
@@ -107,7 +106,7 @@ export function Benchmarks(){
  const rows=s.evaluation.results;
  return <section className="ax-block"><div className="ax-titlebar"><div><small>REUSED VALIDATION · {stamp}</small><h2>Social classification</h2></div>
  <button onClick={()=>downloadFile("validation.json",JSON.stringify(s.evaluation,null,2))}>Export metrics ↓</button></div>
- <p>{n(s.evaluation.validation)} evaluation records · 100% coverage. Social v6 is the frozen reference. The CTI training set has {n(s.evaluation.approved)} approved examples, including {n(s.evaluation.training_positives)} positives. Social v11 also tested separate phishing and spam classifiers trained on {n(s.evaluation.auxiliary_training.phishing)} and {n(s.evaluation.auxiliary_training.spam)} examples.</p>
+ <p>{n(s.evaluation.validation)} evaluation records · 100% coverage. Social v6 is the frozen reference. Social v12 tested {n(s.evaluation.approved)} approved examples alongside {n(s.evaluation.weak_cti.retained)} machine-labeled CTI summaries at reduced weight. Social v11 used separate phishing and spam classifiers.</p>
  <div className="ax-summary"><span>Highest accuracy<b>{pct(rows[0].accuracy)}</b></span><span>Correct decisions<b>{n(rows[0].correct)} / 2,215</b></span><span>Threat recall<b>{pct(rows[0].recall)}</b></span><span>Accuracy goal<b>92%</b></span></div>
  <div className="ax-scroll" tabIndex={0} aria-label="Validation comparisons"><table><thead><tr>{["Experiment","Accuracy","Recall","Precision","F1","FP","FN","Fixed","Broken","Net","Business FP","TP","Hard / 533","Hard TP"].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.map(r=><tr key={r.name}><td>{r.name}</td><td>{pct(r.accuracy)}</td><td>{pct(r.recall)}</td><td>{pct(r.precision)}</td><td>{pct(r.f1)}</td><td>{r.fp}</td><td>{r.fn}</td><td>{r.fixed}</td><td>{r.broken}</td><td>{r.net}</td><td>{r.business_fp}</td><td>{r.tp}</td><td>{r.difficult}</td><td>{r.difficult_tp}</td></tr>)}</tbody></table></div>

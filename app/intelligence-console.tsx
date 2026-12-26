@@ -10,7 +10,7 @@ import {
 import { CountUp, TelemetryGlobe } from "./telemetry-motion";
 import { useAgencyMotion } from "./agency-motion";
 import {AtlasHero,ProjectMenu,Library,Benchmarks,OverviewLinks,Ribbon,useAtlasMotion} from "./atlas";
-import {SocialMix, LocalAnalyzer} from "./social-insights";
+import {SocialMix, LocalAnalyzer, useTelegramProgress, SecurityTopics} from "./social-insights";
 import { WatchDesk, Corroboration, ResponseReadiness, ArtifactDesk, FeedStatus } from "./evidence-views";
 import LiveConnections from "./live-connections";
 import LiveQualification from "./live-qualification";
@@ -49,7 +49,6 @@ type View =
   | "benchmarks"
   | "signals"
   | "watchlists"
-  | "discovery"
   | "qualification"
   | "tracing"
   | "iocs"
@@ -81,7 +80,6 @@ const menu: { section: string; items: [View, string, string][] }[] = [
       ["benchmarks", "Model evaluation", "pulse"],
       ["signals", "Live signals", "pulse"],
       ["watchlists", "Target watchlists", "target"],
-      ["discovery", "Discovery archive", "compass"],
     ],
   },
   {
@@ -116,11 +114,11 @@ const menu: { section: string; items: [View, string, string][] }[] = [
       ["telegram", "Telegram", "send"],
       ["reddit", "Reddit", "network"],
       ["darkweb", "Dark web", "shield"],
-      ["autodiscovery", "Discovery history", "compass"],
       ["forums", "Dark forums", "globe"],
       ["twitter", "X / Twitter", "pulse"],
       ["facebook", "Facebook", "users"],
       ["instagram", "Instagram", "scan"],
+      ["autodiscovery", "Auto-discovery", "compass"],
       ["connections", "Connections", "settings"],
     ],
   },
@@ -132,8 +130,6 @@ const descriptions: Partial<Record<View, string>> = {
   benchmarks: "Compare threat detection on the same evaluation records.",
   signals: "Collected content with its source, context and review status.",
   watchlists: "Give your investigations a focus, not just a keyword.",
-  discovery:
-    "Historical records only. Automatic discovery is paused.",
   qualification: "Inspect content relevance before deciding what to monitor.",
   tracing: "Follow visible forwarding evidence. Never invent missing hops.",
   iocs: "Extracted observables are a starting point, not proof of compromise.",
@@ -760,13 +756,17 @@ function ActivityChart({ signals, days }: { signals: Signal[]; days: number }) {
     </div>
   );
 }
-function SourceDonut({ signals }: { signals: Signal[] }) {
-  const data = countsBy(signals, (s) => s.platform);
+function SourceDonut({ signals, full }: { signals: Signal[]; full:boolean }) {
+  const progress=useTelegramProgress(full);
+  const counts=new Map(countsBy(signals,(s)=>s.platform));
+  if(full && progress.telegram) counts.set("Telegram",progress.telegram);
+  const data=[...counts.entries()].sort(([a,n],[b,m])=>Number(a==="Auto-discovery")-Number(b==="Auto-discovery")||m-n);
+  const total=data.reduce((sum,[,n])=>sum+n,0);
   let cumulative = 0;
   const stops = data
     .map(([p, n]) => {
       const a = cumulative;
-      cumulative += (n / Math.max(signals.length, 1)) * 100;
+      cumulative += (n / Math.max(total, 1)) * 100;
       return `${platformColors[p] || "#dae9dd"} ${a}% ${cumulative}%`;
     })
     .join(",");
@@ -775,7 +775,7 @@ function SourceDonut({ signals }: { signals: Signal[] }) {
       <div
         className="rt-donut"
         style={{
-          background: signals.length
+          background: total
             ? `conic-gradient(from -90deg, ${stops})`
             : "#114d49",
         }}
@@ -794,8 +794,8 @@ function SourceDonut({ signals }: { signals: Signal[] }) {
               <i style={{ background: platformColors[p] || "#dae9dd" }} />
               {p}
             </span>
-            <b>{n}</b>
-            <small>{Math.round((n / signals.length) * 100)}%</small>
+            <b>{n.toLocaleString("en-US")}</b>
+            <small>{(100*n/Math.max(total,1)).toFixed(1)}%</small>
           </div>
         ))}
       </div>
@@ -990,7 +990,7 @@ export default function IntelligenceConsole() {
     [ruleValue, setRuleValue] = useState("");
   const [aiText, setAiText] = useState("");
   const inferenceOnly = import.meta.env.VITE_LOCAL_INFERENCE_ONLY === "1";
-  const historyView = view === "discovery" || view === "autodiscovery";
+  const fullCollection = !demo && !days && !query && platform === "All platforms";
   const [aiProfile, setAiProfile] = useState(inferenceOnly ? "social" : "report");
   const lastFeed = useRef<{ path: string; rows: Signal[]; time: string } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -1159,7 +1159,7 @@ export default function IntelligenceConsole() {
       return { items };
     };
     Promise.all([
-      Promise.all(["telegram","reddit","darkweb","facebook","instagram","x",...(historyView?["autodiscovery"]:[])].map(collected))
+      Promise.all(["telegram","reddit","darkweb","facebook","instagram","x","autodiscovery"].map(collected))
         .then(pages=>pages.some(Boolean) ? {items:pages.flatMap(page=>page?.items ?? [])}: null),
       get(`${core}/api/intelligence/iocs?limit=1000`, "IOC store"),
       get(`${core}/api/artifacts`, "Artifacts"),
@@ -1185,7 +1185,7 @@ export default function IntelligenceConsole() {
           i,
         ),
       );
-      const feedKey = core + (historyView ? "/archive" : "/sources");
+      const feedKey = core + "/sources";
       if (messages !== null) {
         lastFeed.current = { path: feedKey, rows: next.signals.slice(), time: new Date().toLocaleTimeString() };
       } else if (lastFeed.current?.path === feedKey) {
@@ -1216,7 +1216,7 @@ export default function IntelligenceConsole() {
         score: null,
         confidence: null,
       }));
-      next.indicators = indicatorsFromSignals(next.signals.filter(r=>r.platform!=="Auto-discovery"), next.indicators);
+      next.indicators = indicatorsFromSignals(next.signals, next.indicators);
       next.artifacts = (artifacts?.items || []).map((r: Row) => ({
         name: String(r.name),
         type: String(r.artifact_type),
@@ -1236,7 +1236,7 @@ export default function IntelligenceConsole() {
       alive = false;
       controller.abort();
     };
-  }, [demo, ready, urls, refresh, historyView]);
+  }, [demo, ready, urls, refresh]);
   const notify = (s: string) => setToast(s);
   const go = (v: View) => {
     setView(v);
@@ -1255,8 +1255,8 @@ export default function IntelligenceConsole() {
     notify("Draft populated from evidence. No submission was made.");
   };
   const baseSignals = useMemo(
-    () => filterPeriod(data.signals, days).filter(row => (row.platform === "Auto-discovery") === historyView),
-    [data.signals, days, historyView],
+    () => filterPeriod(data.signals, days),
+    [data.signals, days],
   );
   const signals = baseSignals.filter(
     (s) =>
@@ -1564,10 +1564,10 @@ export default function IntelligenceConsole() {
           </Panel>
           <Panel
             title="Source distribution"
-            sub="Where your intelligence comes from"
+            sub={fullCollection?"Verified Telegram posts and loaded records by source":"Loaded records matching this filter"}
             action={<Icon name="globe" />}
           >
-            <SourceDonut signals={signals} />
+            <SourceDonut signals={signals} full={fullCollection} />
           </Panel>
         </div>
         <div className="rt-lower-grid">
@@ -1659,34 +1659,6 @@ export default function IntelligenceConsole() {
         {signalTable(signals)}
       </Panel>
     );
-  else if (!demo && view === "discovery") {
-    const discovered = signals.filter((s) => s.platform === "Auto-discovery");
-    content = (
-      <>
-        <section className="rt-pipeline">
-          {[
-            ["target", "Define scope", "Threat themes + organizations"],
-            ["search", "Run public searches", "Reports, advisories, social and pastes"],
-            ["filter", "Qualify content", "Relevance over source names"],
-            ["check", "Retain evidence", "Source URL + collection context"],
-          ].map((s, i) => (
-            <div key={s[1]}>
-              <span>0{i + 1}</span><Icon name={s[0]} size={23} />
-              <h3>{s[1]}</h3><p>{s[2]}</p>{i < 3 && <Icon name="arrow" />}
-            </div>
-          ))}
-        </section>
-        <div className="rt-stats three">
-          <Stat label="Public discoveries" value={discovered.length} sub="Currently loaded results" icon="compass" />
-          <Stat label="Reached sources" value={new Set(discovered.map((s) => s.source)).size} sub="Publicly indexed origins" icon="network" index={1} />
-          <Stat label="Extracted observables" value={discovered.reduce((n, s) => n + s.indicators.length, 0)} sub="Values retained with context" icon="scan" index={2} />
-        </div>
-        <Panel title="Discovery archive" sub="Previously saved records. Automatic discovery is paused.">
-          {signalTable(discovered)}
-        </Panel>
-      </>
-    );
-  }
   else if (!demo && view === "qualification")
     content = <LiveQualification base={urls.telegram} />;
   else if (!demo && view === "tracing") {
@@ -1782,7 +1754,7 @@ export default function IntelligenceConsole() {
         </div>
       </>,
     );
-  else if (view === "discovery" || view === "qualification")
+  else if (view === "qualification")
     content = demoOnly(
       <>
         <section className="rt-pipeline">
@@ -2239,14 +2211,14 @@ export default function IntelligenceConsole() {
               <b>{signals.length}</b>
               <span>signals</span>
             </div>
-            {countsBy(signals, (s) => s.platform).map(([p, n], i) => (
+            {countsBy(signals, (s) => s.platform).sort(([a],[b])=>Number(a==="Auto-discovery")-Number(b==="Auto-discovery")).map(([p, n], i, platforms) => (
               <button
                 key={p}
                 className="rt-constellation-node"
                 style={
                   {
                     "--n": i,
-                    "--angle": `${i * 60}deg`,
+                      "--angle": `${i * 360 / platforms.length}deg`,
                     "--source": platformColors[p],
                   } as CSSProperties
                 }
@@ -2552,6 +2524,7 @@ export default function IntelligenceConsole() {
       </Panel>
     ) : (
       <>
+      {view==="telegram"&&<SecurityTopics/>}
       <FeedStatus label={p} rows={signals.filter(s=>s.platform===p)} />
       <div className="rt-legacy">
         <ModuleView
@@ -2603,7 +2576,6 @@ export default function IntelligenceConsole() {
                   <Icon name={icon} size={17} />
                   <span>{name}</span>
                   {id === "signals" && <small>{baseSignals.length}</small>}
-                {id === "discovery" && <small className="rt-new">OFF</small>}
                 </button>
               ))}
             </div>

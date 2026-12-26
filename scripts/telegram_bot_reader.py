@@ -5,6 +5,7 @@ import argparse, hashlib, re, sqlite3, time
 import requests
 from atlas_snapshot import channel_list
 from public_broadcasts import PATTERNS
+from security_topics import topic as classify_topic
 from telegram_history import clean, store
 
 def record(update,allowed):
@@ -17,7 +18,7 @@ def record(update,allowed):
         return None
     if post.get('has_protected_content') or post.get('forward_origin'):return None
     text=clean(post.get('text') or '')
-    topic=next((k for k,p in PATTERNS if p.search(text)),None)
+    topic=classify_topic(text,PATTERNS)
     if not topic or not isinstance(post.get('date'),int):return None
     digest=hashlib.md5((handle+'/'+str(key)).encode('ascii')).hexdigest()
     day=datetime.fromtimestamp(post['date'],timezone.utc).date().isoformat()

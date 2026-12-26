@@ -3,6 +3,40 @@ from pathlib import Path
 import argparse, json, sqlite3, time
 from datetime import datetime, timezone
 from direct_social_counts import mysql,pg
+from security_topics import TERMS, LINK
+from collections import Counter
+
+def stored_topics():
+    """Local SQL text stays in this process. No message or source names are published."""
+    rows=pg("""SELECT md5(lower(split_part(url,'/',4))||'/'||(metadata->>'message_id')),
+      encode(convert_to(left(raw_text,3500),'UTF8'),'hex') FROM collected_messages
+      WHERE platform='telegram' AND url ~* '^https?://t.me/[a-z_0-9]+/[0-9]+'
+      AND metadata->>'message_id'=split_part(url,'/',5) AND NOT (metadata ? 'provider')
+      AND length(trim(raw_text))>0""")
+    other=mysql("""SELECT md5(concat(lower(trim(leading '@' from channel)),'/',message_id)),hex(left(text,3500))
+        FROM telegram_leaks_db.leaks WHERE length(trim(text))>0 AND channel IS NOT NULL AND message_id IS NOT NULL""")
+    for batch,sep in [(rows,'|'),(other,'\t')]:
+        for row in batch:
+            key,body=row.split(sep,1)
+            yield key,bytes.fromhex(body).decode('utf8','replace')
+
+def keyword_summary(directory,cache):
+    totals=Counter()
+    seen=set()
+    def count(key,body):
+        if key in seen:return
+        seen.add(key)
+        if key not in cache:
+            value=LINK.sub(' ',body)
+            cache[key]=tuple(term for term,rx in TERMS if rx.search(value))
+        totals.update(cache[key])
+    for key,body in stored_topics():count(key,body)
+    db=sqlite3.connect((directory/'telegram_news.sqlite3').resolve().as_uri()+'?mode=ro',uri=True,timeout=15)
+    try:
+        rows=db.execute("SELECT id,body FROM posts WHERE length(trim(body))>0").fetchall()
+    finally:db.close()
+    for key,body in rows:count(key,body)
+    return {term:totals[term] for term,_ in TERMS},len(seen)
 
 def existing():
     keys=set(pg("""SELECT DISTINCT md5(lower(split_part(url,'/',4))||'/'||(metadata->>'message_id'))
@@ -39,6 +73,7 @@ def stats(directory,keys=None):
 def include_history(social,path):
     if not (path/'telegram_news.sqlite3').exists():return
     progress=stats(path)
+    progress['keywords'],progress['keyword_rows']=keyword_summary(path,{})
     social['telegram_history']=progress
     social['by_platform']['telegram']=progress['telegram']
     social['posts_and_comments']=sum(social['by_platform'].values())
@@ -48,14 +83,16 @@ def include_history(social,path):
 def publish(folder,watch):
     out=Path('outputs/dashboard-static/telegram-progress.json')
     out.parent.mkdir(exist_ok=True,parents=True)
+    cache={}
     while True:
         try:
             report=stats(folder)
+            report['keywords'],report['keyword_rows']=keyword_summary(folder,cache)
             temp=out.with_suffix('.new')
             temp.write_text(json.dumps(report)+'\n',encoding='ascii')
             temp.replace(out)
             print(report['checked'],report['telegram'],report['extra'],report['overlap'],flush=True)
-            if not watch or report['paused'] or time.time()-(report['last_check'] or 0)>900:break
+            if not watch or report['paused'] or time.time()-(report['last_check'] or 0)>7200:break
         except Exception as exc:
             if not watch:raise
             print("Refresh unavailable",type(exc).__name__,flush=True)

@@ -9,6 +9,7 @@ import html
 import json
 from pathlib import Path
 import re
+import time
 from urllib.parse import urlsplit,urlunsplit
 from urllib.request import urlopen,Request
 import uuid
@@ -128,7 +129,24 @@ def main():
     cli.add_argument("--local",type=Path,help="Read trusted HTTPS snapshots from this directory")
     cli.add_argument("--msrc-prefix",action="store_true",help="Only complete items from a partial local MSRC snapshot")
     cli.add_argument("--apply",action="store_true",help="Append unseen URLs in one transaction")
+    cli.add_argument("--watch",action="store_true",help="Poll only the configured public HTTPS feeds every six hours")
     args=cli.parse_args()
+    if args.watch:
+        if args.local or not args.apply:
+            cli.error("Use --watch with --apply and remote publisher feeds")
+        while True:
+            for feed in dict.fromkeys(args.feeds):
+                try:
+                    with urlopen(Request(FEEDS[feed][0],headers={"User-Agent":"RedTraces-CTI/1.0"}),timeout=45) as r:
+                        if urlsplit(r.geturl()).scheme!="https":
+                            raise ValueError("Expected HTTPS")
+                        batch=prepare(feed,r.read(LIMIT+1))
+                    counts=asyncio.run(apply(batch))
+                    print(feed,"received",len(batch),"new",sum(counts.values()),flush=True)
+                except Exception as exc:
+                    print(feed,"skipped",type(exc).__name__,flush=True)
+                time.sleep(10)
+            time.sleep(21600)
     rows=[]
     for feed in dict.fromkeys(args.feeds):
         if args.local:

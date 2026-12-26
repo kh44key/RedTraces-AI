@@ -1,9 +1,9 @@
 collection,platform,unit,count,snapshot_utc
-Research,Telegram,distinct_normalized_text,75567,2026-12-26T18:21:34.258207+00:00
-Research,X,distinct_normalized_text,35992,2026-12-26T18:21:34.258207+00:00
-Direct,telegram,post_or_comment,4326,2026-12-26T18:21:09.963978+00:00
-Direct,reddit,post_or_comment,727,2026-12-26T18:21:09.963978+00:00
-Direct,facebook,post_or_comment,0,2026-12-26T18:21:09.963978+00:00
-Direct,instagram,post_or_comment,0,2026-12-26T18:21:09.963978+00:00
-Direct,x,post_or_comment,0,2026-12-26T18:21:09.963978+00:00
-Publisher,Bluesky,post,12638,2026-12-26T18:21:09.963978+00:00
+Research,Telegram,distinct_normalized_text,75567,2026-12-26T18:59:29.135260+00:00
+Research,X,distinct_normalized_text,35992,2026-12-26T18:59:29.135260+00:00
+Direct,telegram,post_or_comment,7193,2026-12-26T18:58:22.165472+00:00
+Direct,reddit,post_or_comment,727,2026-12-26T18:58:22.165472+00:00
+Direct,facebook,post_or_comment,0,2026-12-26T18:58:22.165472+00:00
+Direct,instagram,post_or_comment,0,2026-12-26T18:58:22.165472+00:00
+Direct,x,post_or_comment,0,2026-12-26T18:58:22.165472+00:00
+Publisher,Bluesky,post,12638,2026-12-26T18:58:22.165472+00:00

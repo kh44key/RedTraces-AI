@@ -111,15 +111,18 @@ terminals. Reuse the same database on restart and run only one copy of each
 worker. The dashboard progress writer also requires the running Docker databases.
 
 ```sh
-python -B scripts/telegram_history.py private/telegram_news.sqlite3
+python -B scripts/telegram_history.py private/telegram_news.sqlite3 --continuous --pages 50000
 python -B scripts/telegram_progress.py private --watch
 ```
 
-The history pass is bounded to 12,000 page requests or 50,000 saved public
-posts. It can finish earlier when history is exhausted, the network fails or
-Telegram requests a cooldown. It persists cursors. The counter combines unique
+This command is bounded to 50,000 page iterations or 50,000 saved public
+history posts. It saves cursors and backs off after network failures. Access
+restrictions halt collection and persist the cooldown. The counter combines unique
 channel and post IDs across the SQL stores and public history. Its published JSON
-contains totals only. If the timestamp stops advancing, check the worker logs.
+contains totals and keyword frequencies only. If the timestamp stops advancing, check the worker logs.
+The local Compose override runs Auto-discovery with public HTTPS publisher feeds and
+no paid search API. The source keeps its historical records. The Telegram tab
+provides searchable per-term counts. Each post can match multiple terms.
 
 For new posts from channels you administer, create a dedicated bot through
 [BotFather](https://t.me/BotFather), have each channel administrator add it, and

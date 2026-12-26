@@ -51,12 +51,14 @@ def request(session,h,before):
         if before and cursor and cursor>=before:cursor=None
         return "ok",cursor,values
 
-def run(dest,limit,page_budget):
+def run(dest,limit,page_budget,continuous=False):
     handles,_=channel_list(Path(".env"))
     targets={hashlib.sha256(h.encode()).hexdigest():h for h in handles}
     if not targets:raise SystemExit("No public list")
     dest.parent.mkdir(parents=True,exist_ok=True)
-    db=sqlite3.connect(dest,timeout=15)
+    db=sqlite3.connect(dest,timeout=90)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=90000")
     store(db)
     pause=db.execute("select v from control where k='pause'").fetchone()
     if pause and pause[0]>time.time():raise SystemExit("Cooldown still active")
@@ -74,7 +76,10 @@ def run(dest,limit,page_budget):
            order by pages,last_check,code""",(time.time(),))
         pair=next((record for record in queue if record[0] in targets),None)
         queue.close()
-        if pair is None:break
+        if pair is None:
+            if not continuous or not targets:break
+            time.sleep(300)
+            continue
         code,before,pages=pair
         if i and i%50==0:
             active,_=channel_list(Path(".env"))
@@ -103,7 +108,14 @@ def run(dest,limit,page_budget):
                 db.execute("update progress set cursor=?, pages=pages+1,state=?,due=?,last_check=? where code=?",
                             (cursor,state,due,now,code))
         if (i+1)%25==0 or i==0:print(stamp,"requests",i+1,"total posts",total,flush=True)
-        if errors>=5:break
+        if errors>=5 and errors%5==0:
+            if not continuous:break
+            wait=min(1800,120*2**min(errors//5-1,4))
+            print("Temporary network errors, next attempt in",wait,"seconds",flush=True)
+            time.sleep(wait)
+            session.close()
+            session=requests.Session()
+            session.headers["User-Agent"]="RedTracesUniversity/1.1 (public security news)"
     print("Stopped",total,"posts",dict(db.execute("select state,count(*) from progress group by state")),flush=True)
     session.close()
     db.close()
@@ -113,5 +125,6 @@ if __name__=="__main__":
     parser.add_argument("db",type=Path)
     parser.add_argument("--limit",type=int,default=50000)
     parser.add_argument("--pages",type=int,default=12000)
+    parser.add_argument("--continuous",action="store_true",help="Back off on transient network errors and preserve rate limits")
     args=parser.parse_args()
-    run(args.db,args.limit,args.pages)
+    run(args.db,args.limit,args.pages,args.continuous)

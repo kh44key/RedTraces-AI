@@ -14,7 +14,7 @@ const platforms: [Source, string, string][] = [
 const dataPlatforms = [
   ["reddit", "Reddit", "Requires approved Reddit API access, client ID and secret, an identifying user agent, permitted subreddits and a running collector."],
   ["darkweb", "Dark web", "Requires approved source scope, the configured Tor service and strict redaction. Retain only permitted summaries."],
-  ["autodiscovery", "Auto-discovery", "Requires an approved search provider, available quota and scoped queries. Direct publisher imports are separate one-time runs."],
+  ["autodiscovery", "Auto-discovery", "Public advisories and security headlines from the configured publisher feeds."],
 ] as const;
 type Status = { reachable: boolean; active: number; targets: number; note: string };
 export default function LiveConnections({ urls, signals, navigate }: { urls: URLs; signals: Signal[]; navigate: (source: Source | "reddit" | "darkweb" | "autodiscovery") => void }) {
@@ -83,7 +83,7 @@ export default function LiveConnections({ urls, signals, navigate }: { urls: URL
         <dt>Instagram</dt><dd>Approved access to monitored profiles and an enabled worker. A local authenticated session is needed for restricted access.</dd>
         <dt>Facebook</dt><dd>Authorized Page IDs, valid Page access token and read permissions for the Graph API, or an authorized local session for the existing adapter.</dd>
         <dt>Reddit</dt><dd>Approved API credentials, an identifying user agent, allowed subreddit list and a running Reddit worker.</dd>
-        <dt>Discovery and news</dt><dd>Search provider key, quota and query scope. Publisher RSS and NVD require network access, rate controls and explicit refresh jobs.</dd>
+        <dt>Auto-discovery</dt><dd>Public security feeds refresh every six hours while the collector is running.</dd>
         <dt>Dark web and forum intake</dt><dd>Only approved sources and redacted records. Manual intake and network collection are separate.</dd>
         <dt>Discord</dt><dd>Disabled. Requires explicit approval, bot authorization and permitted channel scope.</dd>
         <dt>Enrichment and SIEM</dt><dd>Approved provider configuration and quota. Response requires an authorized destination, separate reviewers and a tested rollback plan.</dd>

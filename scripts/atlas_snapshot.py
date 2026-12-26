@@ -52,6 +52,7 @@ def build(d):
     social.pop('telegram_channels',None)
     from telegram_progress import include_history
     include_history(social,d/'social')
+    social['autodiscovery_records']=int(local.pg("SELECT count(*) FROM collected_messages WHERE platform='autodiscovery'")[0])
     blue=local.extra_posts(d/'social')
     total=social['posts_and_comments']+blue['posts']
     social.update(bluesky_separate=blue,all_direct_social_including_bluesky=total,

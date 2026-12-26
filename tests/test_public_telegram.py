@@ -7,6 +7,9 @@ from telegram_bot_reader import record
 from telegram_history import clean,store,request
 from telegram_progress import stats
 from public_broadcasts import parse
+from security_topics import TERMS,topic
+from telegram_progress import keyword_summary
+from unittest.mock import patch
 
 class TestBroadcasts(unittest.TestCase):
     def setUp(self):
@@ -60,3 +63,25 @@ class TestBroadcasts(unittest.TestCase):
             db.close()
             totals=stats(folder,{row[0],'other'})
             self.assertEqual([totals[k] for k in ('database','history','overlap','extra','telegram')],[2,1,1,0,2])
+
+    def test_keyword_scope_and_boundaries(self):
+        self.assertEqual(len(TERMS),103)
+        for word,pattern in TERMS:
+            self.assertRegex(word,pattern)
+        self.assertEqual(topic("Air University publishes an advisory"),"Regional")
+        self.assertEqual(topic("Update from NADRA"),"Regional")
+        self.assertEqual(topic("#cyber_security and cybercrime"),"Intelligence")
+        self.assertIsNone(topic("More news at https://example.org/malware"))
+        self.assertIsNone(topic("robotic paper, an apt example for kids"))
+
+    def test_keyword_counts_per_unique_post(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td)
+            db=sqlite3.connect(folder/'telegram_news.sqlite3')
+            store(db)
+            db.execute("insert into posts values ('a','','','malware','')")
+            db.commit()
+            db.close()
+            with patch("telegram_progress.stored_topics",return_value=[("a","Malware malware"),("b","malware and phishing")]):
+                totals,seen=keyword_summary(folder,{})
+                self.assertEqual((totals["malware"],totals["phishing"],seen),(2,1,2))

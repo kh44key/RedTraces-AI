@@ -46,7 +46,7 @@ const palette:Record<string,string>={Telegram:"#fd7285",Reddit:"#ffb57d",X:"#b5a
 export function SocialMix({library=false}:{library?:boolean}){
  const [index,select]=useState(0);
  const progress=useTelegramProgress();
- const current={...social,telegram_history:progress,by_platform:{...direct,telegram:progress.telegram},
+ const current={
    posts_and_comments:social.posts_and_comments+progress.telegram-direct.telegram};
  const feed=index===1?{...feeds[index],counts:{...feeds[1].counts,Telegram:progress.telegram}}:feeds[index];
  const pairs=Object.entries(feed.counts) as [string,number][];
@@ -68,12 +68,6 @@ export function SocialMix({library=false}:{library?:boolean}){
     {pairs.map(([name,v])=><div key={name} className="si-split"><i style={{background:palette[name]}}/>{name}<b>{n(v)}</b><span>{(100*v/Math.max(1,total)).toFixed(2)}%</span></div>)}
     <p>{feed.note}</p></div>
   </div>
-  <div className="si-progress">
-    <div><strong>Telegram collection</strong><b>{n(progress.telegram)} / {n(progress.goal)}</b></div>
-    <progress value={progress.telegram} max={progress.goal} aria-label="Telegram posts collected" />
-    <small>{n(progress.database)} stored · {n(progress.extra)} additional public posts · {n(progress.overlap)} duplicates excluded</small>
-    <small>{n(progress.available)} of {n(progress.handles)} public previews available · {new Date(progress.checked).toLocaleString()}</small>
-  </div>
   {library&&<><div className="ax-scroll"><table><thead><tr><th>Collection</th><th>Unit</th><th>Count</th></tr></thead>
   <tbody><tr><td>Research archive</td><td>Original rows</td><td>{n(archive.rows)}</td></tr>
   <tr><td>Research archive</td><td>Distinct texts</td><td>{n(archive.unique)}</td></tr>
@@ -83,6 +77,23 @@ export function SocialMix({library=false}:{library?:boolean}){
   </tbody></table></div>
   <p>Counts use different units. Each group is reported separately.</p></>}
  </section>;
+}
+
+export function SecurityTopics(){
+ const stats=useTelegramProgress() as typeof social.telegram_history & {keywords?:Record<string,number>,keyword_rows?:number};
+ const [filter,change]=useState("");
+ const [expanded,toggle]=useState(false);
+ const keywords=Object.entries(stats.keywords||{}).filter(([k])=>k.toLowerCase().includes(filter.trim().toLowerCase())).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+ if(!stats.keywords)return null;
+ return <section className="ax-block si-topics">
+   <div className="ax-titlebar"><div><small>TELEGRAM · {n(stats.keyword_rows||0)} POSTS CHECKED</small>
+   <h2>Security keywords</h2></div>
+   <input type="search" value={filter} aria-label="Find a security keyword" placeholder="Find a keyword" onChange={e=>change(e.target.value)}/></div>
+   <p>Each post counts once per matching term. A mention alone does not confirm an incident.</p>
+   <div className="si-tags">{keywords.slice(0,expanded||filter?undefined:12).map(([key,count])=><span key={key}>{key}<b>{n(count)}</b></span>)}</div>
+   {!keywords.length&&<p>No matching keyword.</p>}
+   {!filter&&keywords.length>12&&<button type="button" aria-expanded={expanded} onClick={()=>toggle(!expanded)}>{expanded?"Show fewer":"Show all "+keywords.length+" keywords"}</button>}
+ </section>
 }
 
 export function LocalAnalyzer(){

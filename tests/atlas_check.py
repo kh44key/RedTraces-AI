@@ -25,11 +25,13 @@ with sync_playwright() as p:
  assert pg.locator('.si-orbit b').inner_text()=='111,559'
  pg.get_by_role("button",name="Direct collection",exact=True).click()
  assert "Reddit" in pg.locator('.si-breakdown').inner_text()
- bar=pg.get_by_role("progressbar",name="Telegram posts collected")
- assert bar.get_attribute("max")=="50000"
- displayed=int(bar.get_attribute("value"))
- assert displayed>0 and f"{displayed:,}" in pg.locator('.si-breakdown').inner_text()
- print("Telegram progress and platform breakdown agree",displayed)
+ assert pg.locator('.si-progress').count()==0
+ legend=pg.locator('.rt-legend').first
+ legend.get_by_text('Auto-discovery',exact=True).first.wait_for(timeout=30000)
+ assert 'Auto-discovery' in legend.locator('> div').last.inner_text()
+ displayed=legend.locator('> div').filter(has_text='Telegram').locator('b').inner_text()
+ assert int(displayed.replace(',',''))>1000 and displayed in pg.locator('.si-breakdown').inner_text()
+ print("Telegram platform counts agree",displayed)
  pg.get_by_role("button",name="Publisher feeds",exact=True).click()
  assert "Bluesky" in pg.locator('.si-breakdown').inner_text()
  pg.get_by_role("button",name="Try example").click()
@@ -50,7 +52,8 @@ with sync_playwright() as p:
    nav.nth(i).click()
    pg.wait_for_selector('.rt-view')
    pg.wait_for_timeout(450)
-   if i in (5,6,25,26):
+   tab=pg.locator('main').get_attribute('data-view')
+   if tab in ('autodiscovery','telegram','darkweb','forums'):
     pg.wait_for_selector('.rt-refresh:not([disabled])',timeout=55000)
     pg.wait_for_timeout(250)
    if i==1:
@@ -96,15 +99,23 @@ with sync_playwright() as p:
      latest=snap['latestTelegram']
      assert latest['database']+latest['history']-latest['overlap']==latest['telegram']
     else:
-     assert len(snap['results'])==30
+     assert len(snap['results'])==40
+     assert sum(r['name'].startswith('v12 ') for r in snap['results'])==10
      assert sum(r['name'].startswith('v11 ') for r in snap['results'])==9
      assert all(r['n']==2215 and r['coverage']==1 for r in snap['results'])
     print('export verified',i)
-   if i in [3,6,23]:
+   if tab=='telegram':
+    search=pg.get_by_role('searchbox',name='Find a security keyword')
+    search.fill('NADRA')
+    assert 'NADRA' in pg.locator('.si-tags').inner_text()
+    search.fill('')
+    pg.locator('.si-topics button').click()
+    assert pg.locator('.si-tags span').count()>=100
+   if tab in ('signals','iocs','reddit','autodiscovery'):
     assert pg.locator('.ax-pages').first.is_visible()
     pg.locator('.ax-pages button').nth(1).click()
     assert pg.locator('.ax-pages span').first.inner_text().startswith('61')
-   if i in [5,25,22,23,27,28,29]:print('filtered rows',pg.locator('.ax-ribbon b').first.inner_text())
+   if tab in ('telegram','autodiscovery','facebook','instagram','twitter','reddit'):print('filtered rows',pg.locator('.ax-ribbon b').first.inner_text())
    print(i,pg.locator('main').get_attribute('data-view'),pg.evaluate("document.querySelector('.rt-view').innerText.length"),pg.evaluate("document.documentElement.scrollWidth"),pg.locator('.ax-ribbon').count())
    assert pg.evaluate("document.documentElement.scrollWidth")<=1440
   except Exception as e:print('failed',i,type(e).__name__,e.__traceback__.tb_lineno);raise RuntimeError('Check failed on tab '+str(i)) from None

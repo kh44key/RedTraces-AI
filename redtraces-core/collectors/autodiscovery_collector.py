@@ -389,12 +389,10 @@ async def run() -> None:
             for index, query in enumerate(queries):
                 try:
                     await process_query(provider, query, results_per_query)
-                except Exception:
-                    log.exception(
-                        "autodiscovery_query_failed",
-                        provider=provider.name,
-                        query=query,
-                    )
+                except Exception as exc:
+                    # Do not spend more quota or print provider responses and credentials.
+                    log.warning("autodiscovery_query_failed",provider=provider.name,error=type(exc).__name__)
+                    break
                 if index < len(queries) - 1:
                     await asyncio.sleep(query_delay)
             await asyncio.sleep(poll_interval)
