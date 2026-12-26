@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import socket
 import time
 from abc import ABC, abstractmethod
@@ -16,7 +17,7 @@ from urllib.parse import urldefrag, urljoin, urlparse
 
 import requests
 import structlog
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
 from requests import Response, Session
 from sqlalchemy import select
 from stem.control import Controller
@@ -214,20 +215,30 @@ def adapter_for_target(target: str) -> DarkWebAdapter:
 
 
 def configured_targets() -> list[str]:
-    targets = [
-        value.strip()
-        for value in os.getenv("DARKWEB_TARGETS", "").split(",")
-        if value.strip()
-    ]
-    if not targets:
-        raise RuntimeError("DARKWEB_TARGETS must contain at least one onion URL")
-    for target in targets:
-        parsed = urlparse(target)
-        if parsed.scheme not in {"http", "https"} or not (
-            parsed.hostname and parsed.hostname.endswith(".onion")
-        ):
-            raise RuntimeError(f"DARKWEB_TARGETS contains an invalid onion URL: {target}")
-    return targets
+    """Read only the explicitly supplied landing pages. Never log source addresses."""
+    file = os.getenv("DARKWEB_APPROVED_FILE")
+    extra = ""
+    if file and os.path.isfile(file):
+        try:
+            extra = dotenv_values(file, interpolate=False, encoding="utf-8-sig").get("DARKWEB_EXTRA_TARGETS") or ""
+        except (OSError, UnicodeError):
+            log.warning("approved_source_file_unreadable")
+    targets = {}
+    rejected = 0
+    for raw in (extra + "," + os.getenv("DARKWEB_TARGETS", "")).split(","):
+        value = raw.strip()
+        if not value:
+            continue
+        if not re.fullmatch(r"https?://[a-z2-7]{56}\.onion(?:/[A-Za-z0-9._~/-]*)?", value, re.I):
+            rejected += 1
+            continue
+        parsed = urlparse(value)
+        if any(seg in ("..", ".") for seg in parsed.path.split("/")):
+            rejected += 1
+            continue
+        targets.setdefault((parsed.scheme, parsed.hostname, parsed.path or "/"), value)
+    log.info("approved_sources", accepted=len(targets), invalid=rejected)
+    return list(targets.values())
 
 
 def target_domain(target: str) -> str:
@@ -267,6 +278,7 @@ def connect_to_tor_control() -> None:
 def build_http_session() -> Session:
     proxy = os.getenv("TOR_SOCKS_PROXY", "socks5h://tor:9050")
     session = requests.Session()
+    session.trust_env = False
     session.proxies.update({"http": proxy, "https": proxy})
     session.headers["User-Agent"] = os.getenv(
         "DARKWEB_USER_AGENT", "redtracesai-research/0.1"
@@ -281,9 +293,20 @@ def fetch_with_retry(session: Session, target: str) -> Response:
 
     for attempt in range(attempts):
         try:
-            response = session.get(target, timeout=timeout)
-            response.raise_for_status()
-            return response
+            with session.get(target, timeout=timeout, allow_redirects=False, stream=True) as response:
+                response.raise_for_status()
+                if response.status_code != 200 or "text/html" not in response.headers.get("Content-Type", "").lower():
+                    raise ValueError("Expected a public HTML bulletin")
+                body = bytearray()
+                for block in response.iter_content(16384):
+                    body.extend(block)
+                    if len(body) > 2000000:
+                        raise ValueError("Page too large")
+                page = Response()
+                page.status_code = 200
+                page._content = bytes(body)
+                page.encoding = response.encoding
+                return page
         except requests.RequestException as error:
             last_error = error
             if attempt == attempts - 1:
@@ -291,10 +314,9 @@ def fetch_with_retry(session: Session, target: str) -> Response:
             delay = min(2**attempt, 60)
             log.warning(
                 "darkweb_fetch_retry",
-                target=target,
                 attempt=attempt + 1,
                 delay_seconds=delay,
-                error=str(error),
+                error=type(error).__name__,
             )
             time.sleep(delay)
 
@@ -325,8 +347,6 @@ async def insert_post(source: str, target: str, post: dict[str, Any]) -> bool:
     if not noise.accepted:
         log.info(
             "darkweb_post_filtered",
-            source=source,
-            url=post_url,
             reason=noise.reason,
             language=noise.language,
         )
@@ -366,7 +386,6 @@ async def insert_post(source: str, target: str, post: dict[str, Any]) -> bool:
 
     log.info(
         "darkweb_post_inserted",
-        source=source,
         content_reference_sha256=safe_ref,
     )
     return True
@@ -387,7 +406,6 @@ async def process_target(
         inserted += int(await insert_function(source, target, post))
     log.info(
         "darkweb_target_processed",
-        target=target,
         parsed_posts=len(posts),
         inserted_posts=inserted,
     )
@@ -437,20 +455,14 @@ async def crawl_target(
                 for link in internal_onion_links(response.text, page_url, source):
                     if link not in visited and all(link != queued[0] for queued in queue):
                         queue.append((link, depth + 1))
-        except Exception:
-            log.exception(
-                "darkweb_page_failed",
-                target=seed,
-                page_url=page_url,
-                depth=depth,
-            )
+        except Exception as error:
+            log.warning("darkweb_page_failed", error=type(error).__name__, depth=depth)
 
         if queue and len(visited) < maximum_pages:
             await asyncio.sleep(crawl_delay)
 
     log.info(
         "darkweb_crawl_complete",
-        target=seed,
         pages_visited=len(visited),
         inserted_posts=inserted,
     )
@@ -459,7 +471,6 @@ async def crawl_target(
 
 async def run() -> None:
     load_dotenv()
-    targets = configured_targets()
     crawl_delay = float(os.getenv("DARKWEB_CRAWL_DELAY_SECONDS", "10"))
     poll_interval = float(os.getenv("DARKWEB_POLL_INTERVAL_SECONDS", "300"))
     if crawl_delay < 0 or poll_interval <= 0:
@@ -473,11 +484,13 @@ async def run() -> None:
     session = build_http_session()
     try:
         while True:
+            targets = configured_targets()
             for index, target in enumerate(targets):
                 try:
+                    session.cookies.clear()
                     await crawl_target(session, target, adapter_for_target(target))
-                except Exception:
-                    log.exception("darkweb_target_failed", target=target)
+                except Exception as error:
+                    log.warning("darkweb_target_failed", error=type(error).__name__)
                 if index < len(targets) - 1:
                     await asyncio.sleep(crawl_delay)
             await asyncio.sleep(poll_interval)

@@ -84,16 +84,54 @@ Send a finding to `POST http://localhost:5000/api/alerts` with the
 }
 ```
 
-The merged `redtraces-core/collectors/darkweb_collector.py` provides a
-separate Tor-based adapter framework for explicitly approved `.onion` sources.
-It is intentionally not enabled by the root Docker stack because each source
-needs a site-specific parser, owner approval, and a Tor service.  Configure
-`DARKWEB_TARGETS`, `TOR_CONTROL_PASSWORD`, and the adapter only after those
-requirements are satisfied.  Its README documents that advanced collector.
+The local Docker override mounts the ignored directory `private/darkweb`
+read-only into the dark web collector. Use `private/darkweb/.env` for additional
+approved public security bulletins. Set `DARKWEB_EXTRA_TARGETS=` followed by
+comma-separated full HTTP or HTTPS URLs on a single line. Supply the v3 onion
+hostname and a public landing page path only. Credentials, fragments, query
+strings, redirects and attachments are refused. The reader checks the list at
+the start of each cycle. Existing valid entries in the legacy `DARKWEB_TARGETS`
+remain enabled. An empty extra list preserves the legacy sources.
+
+The Docker override keeps metadata-only mode enabled. It uses Tor for a single
+landing page per source. It does not sign in or discover additional pages.
+Accepted claims retain a redacted reference locally. Source addresses stay
+out of the published reports. The first setup requires a running
+`redtraces-tor` service and `docker compose up -d redtraces-darkweb`.
+
+### Public Telegram history and optional bot
+
+Use `REDTRACES_TELEGRAM_CHANNELS` in the root local `.env` for approved handles.
+The public reader ignores invitation links, refuses redirects and saves only
+filtered, redacted security text. Collection is separate from model fitting.
+The Python environment needs requests, Beautiful Soup, lxml and SQLite.
+
+For a new local setup, run the following from the repository root in separate
+terminals. Reuse the same database on restart and run only one copy of each
+worker. The dashboard progress writer also requires the running Docker databases.
+
+```sh
+python -B scripts/telegram_history.py private/telegram_news.sqlite3
+python -B scripts/telegram_progress.py private --watch
+```
+
+The history pass is bounded to 12,000 page requests or 50,000 saved public
+posts. It can finish earlier when history is exhausted, the network fails or
+Telegram requests a cooldown. It persists cursors. The counter combines unique
+channel and post IDs across the SQL stores and public history. Its published JSON
+contains totals only. If the timestamp stops advancing, check the worker logs.
+
+For new posts from channels you administer, create a dedicated bot through
+[BotFather](https://t.me/BotFather), have each channel administrator add it, and
+put its token in `private/telegram-bot/.env` as `TELEGRAM_BOT_TOKEN`. Use a fresh
+bot with no webhook or other polling process. Run
+`python -B scripts/telegram_bot_reader.py private/telegram_news.sqlite3`.
+Only approved public channel text is processed. Bots cannot join channels or
+retrieve prior history on their own. Never paste a token or OTP into chat.
 
 ## Verify the end-to-end flow
 
-1. Open `http://localhost:3000` (or the configured `DASHBOARD_PORT`, such as 3500).
+1. Open `http://localhost:5174` (or the configured `DASHBOARD_PORT`, such as 3500).
    Select **Live** to use connected data, then choose a source view.
 2. Add an approved monitored target in one collector UI.
 3. Allow a poll cycle, then review its finding and extracted indicators.

@@ -50,6 +50,8 @@ def build(d):
     social=local.audit('2026-12-26 10:24:57')
     # Drop identifiers before any summary or static application output.
     social.pop('telegram_channels',None)
+    from telegram_progress import include_history
+    include_history(social,d/'social')
     blue=local.extra_posts(d/'social')
     total=social['posts_and_comments']+blue['posts']
     social.update(bluesky_separate=blue,all_direct_social_including_bluesky=total,

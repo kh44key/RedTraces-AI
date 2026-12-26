@@ -3,7 +3,7 @@ import csv,json,hashlib,sys
 import numpy as np
 from pathlib import Path
 
-def score(d):
+def score(d,experiments=()):
     model=d/'v10b'
     lockroot=d.parent/'validation-v6'
     lock=json.loads((lockroot/'frozen.json').read_text())
@@ -39,6 +39,23 @@ def score(d):
         entry={k:r[k] for k in ('correct','accuracy','n','coverage','precision','recall','f1','tn','tp','fp','fn','fixed','broken','business_fp','net')}
         entry.update(name='v9 · '+title,origin='previous evaluation',difficult=r['band_correct'],difficult_tp=r['band_tp'],difficult_accuracy=r['band_correct']/533,gap=max(0,1994-r['correct']),passed=r['passed_reused_validation'])
         metrics['results'].append(entry)
+    for folder in experiments:
+        from export_social_reports import validate
+        trial=json.loads((folder/'result.json').read_text())
+        saved=np.load(folder/'predictions.npz',allow_pickle=False)
+        for row in trial['results']:
+            name=row['name']
+            p=saved[name]
+            validate(row)
+            assert p.dtype==bool and p.shape==y.shape and int(sum(p==y))==row['correct']
+            assert int(sum(p&y))==row['tp'] and int(sum(p&business))==row['business_fp']
+            if name=='Social v6':
+                assert np.array_equal(p,pred[name])
+                continue
+            assert name.startswith('v11 ') and not any(s['name']==name for s in metrics['results'])
+            metrics['results'].append(row)
+        if 'training' in trial:
+            metrics['auxiliary_training']={k:t['retained'] for k,t in trial['training'].items()}
     metrics['results'].sort(key=lambda r:-r['correct'])
     assert ref['business_fp']==84
     for r in metrics['results']:
@@ -49,4 +66,4 @@ def score(d):
         w.writeheader()
         w.writerows(metrics['results'])
     print('Verified',len(metrics['results']),'policies.',sum(int(r['passed']) for r in metrics['results']),'passed.')
-if __name__=='__main__':score(Path(sys.argv[1]))
+if __name__=='__main__':score(Path(sys.argv[1]),list(map(Path,sys.argv[2:])))

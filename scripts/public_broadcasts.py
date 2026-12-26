@@ -23,7 +23,7 @@ TOPICS={
 PATTERNS=[(name,re.compile(pattern,re.I)) for name,pattern in TOPICS.items()]
 stop=threading.Event()
 pace=threading.Lock()
-def parse(body,handle):
+def parse(body,handle,on_match=None):
     doc=BeautifulSoup(body,'lxml')
     result={}
     for node in doc.select('.tgme_widget_message[data-post]'):
@@ -40,6 +40,8 @@ def parse(body,handle):
         if not topic:continue
         fingerprint=hashlib.md5((handle+'/'+key).encode()).hexdigest()
         result[fingerprint]=(day,topic,len(value))
+        if on_match is not None:
+            on_match(fingerprint,day,topic,value)
     before=None
     for link in doc.select('a.tme_messages_more[href]'):
         parts=re.fullmatch(r'(?:https://t\.me)?/s/([a-zA-Z0-9_]+)\?before=([1-9][0-9]{0,14})',link['href'])

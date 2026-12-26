@@ -56,6 +56,11 @@ def public_stats(root):
         AND length(trim(raw_text))>0"""))
     found.update(mysql("""SELECT DISTINCT md5(concat(lower(trim(leading '@' from channel)),'/',message_id))
         FROM telegram_leaks_db.leaks WHERE length(trim(text))>0 AND channel IS NOT NULL AND message_id IS NOT NULL"""))
+    history=root/'telegram_news.sqlite3'
+    if history.exists():
+        with sqlite3.connect(history.resolve().as_uri()+'?mode=ro',uri=True) as news:
+            found.update(x[0] for x in news.execute('SELECT id FROM posts WHERE length(trim(body))>0'))
+        news.close()
     with sqlite3.connect((root/'public_telegram.sqlite3').resolve().as_uri()+'?mode=ro',uri=True) as db:
         db.execute('BEGIN')
         if db.execute('pragma quick_check').fetchone()[0]!='ok':raise ValueError('Preview cache integrity')

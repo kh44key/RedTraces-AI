@@ -28,7 +28,11 @@ services:
     volumes:
       - ./docker/collectors/twitter_collector.py:/app/twitter_collector.py:ro
   redtraces-darkweb:
+    volumes:
+      - ./private/darkweb:/opt/approved:ro
+      - ./redtraces-core/collectors/darkweb_collector.py:/app/collectors/darkweb_collector.py:ro
     environment:
+      DARKWEB_APPROVED_FILE: /opt/approved/.env
       # Use the landing-page adapter until genuine per-site parsers are configured.
       DARKWEB_METADATA_ONLY: "true"
       DARKWEB_REQUEST_TIMEOUT_SECONDS: "25"

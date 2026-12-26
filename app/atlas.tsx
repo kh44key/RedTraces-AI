@@ -10,7 +10,7 @@ const n=(v:number)=>v.toLocaleString("en-US");
 const pct=(v:number)=>(v*100).toFixed(2)+"%";
 const rm=s.ransomware;
 const stamp=s.checked.slice(0,10);
-import {SocialMix,TopicSummary} from "./social-insights";
+import {SocialMix,TopicSummary,useTelegramProgress} from "./social-insights";
 export function useAtlasMotion(enabled:boolean,view:string){
  useEffect(()=>{
    if(!enabled||typeof window==="undefined")return;
@@ -68,18 +68,19 @@ export function ProjectMenu({go,active}:{go:Go;active:boolean}){
  {["overview","library","benchmarks","connections"].map((id,i)=><button key={id} onClick={()=>{toggle(false);go(id)}}>{["Overview","Dataset library","Model evaluation","Connections"][i]} <span>↗</span></button>)}</motion.div>}</AnimatePresence></div>
 }
 export function Ribbon({view,signals,go}:{view:string;signals:Signal[];go:Go}){
+ const tg=useTelegramProgress(view==="telegram"||view==="sources");
  const source=({twitter:"X",reddit:"Reddit",facebook:"Facebook",instagram:"Instagram",telegram:"Telegram",darkweb:"Dark web",forums:"Dark forums",autodiscovery:"Auto-discovery"} as Record<string,string>)[view];
  const subset=source?signals.filter(v=>v.platform===source):signals;
  const origin=new Set(subset.map(p=>p.source)).size;
  const linked=subset.filter(t=>t.indicators.length).length;
  const label=source?source+" archive":"Current selection";
  const context:Record<string,[string,string,string]>={
-  telegram:[n(s.social.by_platform.telegram),"direct Telegram posts","library"],
+  telegram:[n(tg.telegram),"direct Telegram posts","library"],
   reddit:[n(s.social.by_platform.reddit),"direct submissions and comments","library"],
   twitter:[n(s.social.by_platform.x),"direct X posts · indexed results excluded","library"],
   instagram:[n(s.social.by_platform.instagram),"direct Instagram posts · indexed results excluded","library"],
   facebook:[n(s.social.by_platform.facebook),"direct Facebook posts · indexed results excluded","library"],
-  sources:[n(s.social.posts_and_comments),"direct posts and comments on five platforms","library"],
+  sources:[n(s.social.posts_and_comments+tg.telegram-s.social.by_platform.telegram),"direct posts and comments on five platforms","library"],
   tracing:[n(s.telegram.monitored),"monitored channels","library"],
   falseflag:[n(rm.archive),"historical ransomware claims · attribution unverified","library"],
   darkweb:[n(rm.posts),"posts in the incident archive","library"],
@@ -106,7 +107,7 @@ export function Benchmarks(){
  const rows=s.evaluation.results;
  return <section className="ax-block"><div className="ax-titlebar"><div><small>REUSED VALIDATION · {stamp}</small><h2>Social classification</h2></div>
  <button onClick={()=>downloadFile("validation.json",JSON.stringify(s.evaluation,null,2))}>Export metrics ↓</button></div>
- <p>{n(s.evaluation.validation)} evaluation records · 100% coverage. Social v6 is the frozen reference. The v9 rows show previous results. New fits use up to {n(s.evaluation.approved)} approved examples, including {n(s.evaluation.training_positives)} positives.</p>
+ <p>{n(s.evaluation.validation)} evaluation records · 100% coverage. Social v6 is the frozen reference. The CTI training set has {n(s.evaluation.approved)} approved examples, including {n(s.evaluation.training_positives)} positives. Social v11 also tested separate phishing and spam classifiers trained on {n(s.evaluation.auxiliary_training.phishing)} and {n(s.evaluation.auxiliary_training.spam)} examples.</p>
  <div className="ax-summary"><span>Highest accuracy<b>{pct(rows[0].accuracy)}</b></span><span>Correct decisions<b>{n(rows[0].correct)} / 2,215</b></span><span>Threat recall<b>{pct(rows[0].recall)}</b></span><span>Accuracy goal<b>92%</b></span></div>
  <div className="ax-scroll" tabIndex={0} aria-label="Validation comparisons"><table><thead><tr>{["Experiment","Accuracy","Recall","Precision","F1","FP","FN","Fixed","Broken","Net","Business FP","TP","Hard / 533","Hard TP"].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.map(r=><tr key={r.name}><td>{r.name}</td><td>{pct(r.accuracy)}</td><td>{pct(r.recall)}</td><td>{pct(r.precision)}</td><td>{pct(r.f1)}</td><td>{r.fp}</td><td>{r.fn}</td><td>{r.fixed}</td><td>{r.broken}</td><td>{r.net}</td><td>{r.business_fp}</td><td>{r.tp}</td><td>{r.difficult}</td><td>{r.difficult_tp}</td></tr>)}</tbody></table></div>

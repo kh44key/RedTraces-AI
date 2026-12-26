@@ -9,6 +9,30 @@ const n=(v:number)=>v.toLocaleString("en-US");
 const social=snapshot.social;
 const archive=inventory.archive;
 const direct=social.by_platform;
+export function useTelegramProgress(enabled=true){
+ const [progress,setProgress]=useState(social.telegram_history);
+ useEffect(()=>{
+   if(!enabled||!["localhost","127.0.0.1","[::1]"].includes(location.hostname))return;
+   const ctrl=new AbortController();
+   const update=async()=>{
+     if(document.hidden)return;
+     try{
+       const res=await fetch("/telegram-progress.json",{cache:"no-store",signal:ctrl.signal});
+       if(!res.ok)return;
+       const item=await res.json();
+       const keys=["telegram","database","history","extra","overlap","goal","available","handles","metadata_only"];
+       if(keys.some(k=>!Number.isSafeInteger(item[k])||item[k]<0)||item.goal!==50000||
+           item.telegram!==item.database+item.extra||item.history!==item.extra+item.overlap)return;
+       setProgress(prev=>Date.parse(item.checked)>Date.parse(prev.checked)?item:prev);
+     }catch{/* The packaged dashboard keeps the last verified snapshot. */}
+   };
+   void update();
+   const timer=window.setInterval(update,60000);
+   document.addEventListener("visibilitychange",update);
+   return ()=>{ctrl.abort();window.clearInterval(timer);document.removeEventListener("visibilitychange",update)};
+ },[enabled]);
+ return progress;
+}
 const feeds=[
   {title:"Research archive",unit:"distinct texts",counts:archive.by_platform,
    note:"Phishing research, spam and non-spam messages, and cyberattack news. Exact normalized text repeats are counted once across all three datasets."},
@@ -21,7 +45,10 @@ const palette:Record<string,string>={Telegram:"#fd7285",Reddit:"#ffb57d",X:"#b5a
 
 export function SocialMix({library=false}:{library?:boolean}){
  const [index,select]=useState(0);
- const feed=feeds[index];
+ const progress=useTelegramProgress();
+ const current={...social,telegram_history:progress,by_platform:{...direct,telegram:progress.telegram},
+   posts_and_comments:social.posts_and_comments+progress.telegram-direct.telegram};
+ const feed=index===1?{...feeds[index],counts:{...feeds[1].counts,Telegram:progress.telegram}}:feeds[index];
  const pairs=Object.entries(feed.counts) as [string,number][];
  const total=pairs.reduce((s,[,v])=>s+v,0);
  let cursor=0;
@@ -32,7 +59,7 @@ export function SocialMix({library=false}:{library?:boolean}){
  });
  return <section className="ax-block si-mix">
   <div className="ax-titlebar"><div><small>SOCIAL INTELLIGENCE · {inventory.checked.slice(0,10)}</small><h2>Platform distribution</h2></div>
-    {library&&<button onClick={()=>downloadFile("collection.json",JSON.stringify({...snapshot,inventory},null,2))}>Export inventory ↓</button>}</div>
+    {library&&<button onClick={()=>downloadFile("collection.json",JSON.stringify({...snapshot,inventory,latestTelegram:progress},null,2))}>Export inventory ↓</button>}</div>
   <div className="si-switch">{feeds.map((item,i)=><button key={item.title} aria-pressed={i===index} onClick={()=>select(i)}>{item.title}</button>)}</div>
   <div className="si-content">
     <div className="si-orbit" aria-hidden="true" style={{background:total?"conic-gradient("+stops.join(",")+")":"#353038"}}><div><b>{n(total)}</b><span>{feed.unit}</span></div></div>
@@ -41,12 +68,18 @@ export function SocialMix({library=false}:{library?:boolean}){
     {pairs.map(([name,v])=><div key={name} className="si-split"><i style={{background:palette[name]}}/>{name}<b>{n(v)}</b><span>{(100*v/Math.max(1,total)).toFixed(2)}%</span></div>)}
     <p>{feed.note}</p></div>
   </div>
+  <div className="si-progress">
+    <div><strong>Telegram collection</strong><b>{n(progress.telegram)} / {n(progress.goal)}</b></div>
+    <progress value={progress.telegram} max={progress.goal} aria-label="Telegram posts collected" />
+    <small>{n(progress.database)} stored · {n(progress.extra)} additional public posts · {n(progress.overlap)} duplicates excluded</small>
+    <small>{n(progress.available)} of {n(progress.handles)} public previews available · {new Date(progress.checked).toLocaleString()}</small>
+  </div>
   {library&&<><div className="ax-scroll"><table><thead><tr><th>Collection</th><th>Unit</th><th>Count</th></tr></thead>
   <tbody><tr><td>Research archive</td><td>Original rows</td><td>{n(archive.rows)}</td></tr>
   <tr><td>Research archive</td><td>Distinct texts</td><td>{n(archive.unique)}</td></tr>
-  <tr><td>Direct social</td><td>Posts and comments</td><td>{n(social.posts_and_comments)}</td></tr>
+  <tr><td>Direct social</td><td>Posts and comments</td><td>{n(current.posts_and_comments)}</td></tr>
   <tr><td>Bluesky</td><td>Publisher posts</td><td>{n(social.bluesky_separate.posts)}</td></tr>
-  <tr><td>Telegram previews</td><td>Additional metadata records</td><td>{n(inventory.public.extra)}</td></tr>
+  <tr><td>Telegram previews</td><td>Additional metadata records</td><td>{n(progress.metadata_only)}</td></tr>
   </tbody></table></div>
   <p>Counts use different units. Each group is reported separately.</p></>}
  </section>;

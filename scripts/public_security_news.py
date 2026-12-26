@@ -23,9 +23,16 @@ PUBLISHERS = (
     "arstechnica.com", "theregister.com", "eff.org",
     "msrc.microsoft.com", "securitylab.github.com", "talosintelligence.com",
     "wired.com", "techcrunch.com", "theverge.com", "engadget.com", "gizmodo.com",
+    "krebsonsecurity.com", "securityweek.com", "databreaches.net",
+    "securityaffairs.com", "thehackernews.com", "cisa.gov", "rapid7.com",
+    "welivesecurity.com", "cert.europa.eu", "certbund.de", "isc.sans.edu",
+    "proofpoint.com", "eset.com", "ncsc.nl", "cloudflare.com", "arcticwolf.com",
+    "troyhunt.com", "grahamcluley.com", "securityboulevard.com",
+    "techmeme.com", "404media.co", "theregister.bsky.social", "heise.de",
 )
 ADDITIONAL_TECH = {"wired.com", "techcrunch.com", "theverge.com", "engadget.com", "gizmodo.com"}
-GENERAL_NEWS = {"arstechnica.com", "theregister.com", "eff.org"} | ADDITIONAL_TECH
+GENERAL_NEWS = {"arstechnica.com", "theregister.com", "eff.org", "techmeme.com",
+                "404media.co", "theregister.bsky.social", "heise.de", "cloudflare.com"} | ADDITIONAL_TECH
 SECURITY_CONTEXT = re.compile(r"\b(?:vulnerabilit\w+|CVE-\d+|security (?:advisory|update|patch|flaw|incident|alert|bug)"
                               r"|ransomware|malware|phishing|spyware|DDoS|data (?:breach\w*|leak\w*)|backdoor\w*"
                               r"|zero[- ]day|botnet\w*|cyber[- ]?(?:attack|crime|threat|incident)\w*|infostealer\w*"

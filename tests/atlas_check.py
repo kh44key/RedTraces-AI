@@ -6,7 +6,13 @@ with sync_playwright() as p:
  br=p.chromium.launch(headless=True,executable_path="C:/Program Files/Google/Chrome/Application/chrome.exe",args=["--enable-unsafe-swiftshader"])
  pg=br.new_page(viewport={'width':1440,'height':920},device_scale_factor=1)
  errors=[]
- pg.on('pageerror',lambda e:errors.append(type(e).__name__))
+ def record_error(e):
+  # Record source locations without displaying posts or live record values.
+  import re
+  frames=re.findall(r'([A-Za-z0-9_-]+\.js:\d+:\d+)',e.stack or '')[:6]
+  errors.append((e.name,frames))
+  print("Browser exception",e.name,frames,flush=True)
+ pg.on('pageerror',record_error)
  pg.goto('http://localhost:'+sys.argv[1]+'/',wait_until='domcontentloaded')
  try:pg.wait_for_selector('.rt-view',timeout=16000)
  except:print('Missing view')
@@ -19,6 +25,11 @@ with sync_playwright() as p:
  assert pg.locator('.si-orbit b').inner_text()=='111,559'
  pg.get_by_role("button",name="Direct collection",exact=True).click()
  assert "Reddit" in pg.locator('.si-breakdown').inner_text()
+ bar=pg.get_by_role("progressbar",name="Telegram posts collected")
+ assert bar.get_attribute("max")=="50000"
+ displayed=int(bar.get_attribute("value"))
+ assert displayed>0 and f"{displayed:,}" in pg.locator('.si-breakdown').inner_text()
+ print("Telegram progress and platform breakdown agree",displayed)
  pg.get_by_role("button",name="Publisher feeds",exact=True).click()
  assert "Bluesky" in pg.locator('.si-breakdown').inner_text()
  pg.get_by_role("button",name="Try example").click()
@@ -80,7 +91,14 @@ with sync_playwright() as p:
     raw=Path(download.value.path()).read_text()
     assert 't.me/+' not in raw and 'REDTRACES_' not in raw
     snap=json.loads(raw)
-    assert len(snap['sheets' if i==1 else 'results'])==21
+    if i==1:
+     assert len(snap['sheets'])==21
+     latest=snap['latestTelegram']
+     assert latest['database']+latest['history']-latest['overlap']==latest['telegram']
+    else:
+     assert len(snap['results'])==30
+     assert sum(r['name'].startswith('v11 ') for r in snap['results'])==9
+     assert all(r['n']==2215 and r['coverage']==1 for r in snap['results'])
     print('export verified',i)
    if i in [3,6,23]:
     assert pg.locator('.ax-pages').first.is_visible()

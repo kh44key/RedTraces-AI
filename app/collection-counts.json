@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-26T17:38:56.873746+00:00",
+  "checked": "2026-12-26T18:21:34.258207+00:00",
   "archive": {
     "rows": 114637,
     "unique": 111559,
@@ -35,15 +35,15 @@
     "checked": 334,
     "public_pages": 169,
     "matched": 1793,
-    "overlap": 82,
-    "extra": 1711,
+    "overlap": 1621,
+    "extra": 172,
     "topics": {
-      "Incidents": 97,
-      "Phishing": 75,
-      "Security": 200,
-      "Vulnerabilities": 1071,
-      "Malware": 217,
-      "Ransomware": 51
+      "Phishing": 12,
+      "Incidents": 9,
+      "Vulnerabilities": 114,
+      "Security": 7,
+      "Malware": 26,
+      "Ransomware": 4
     }
   }
 }

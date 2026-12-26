@@ -20,7 +20,8 @@ if ($Action -eq 'Status') {
 Write-Output 'Open https://t.me/BotFather and confirm the verified @BotFather account.'
 Write-Output 'Send /newbot in Telegram. Choose a name and a unique username ending in bot.'
 Write-Output 'Keep the token in your own password manager. Never share login codes or tokens.'
-Write-Output 'Ask the channel admin to add the bot. This command does not connect a bot to RedTraces.'
+Write-Output 'Ask the channel admin to add the bot. Save its token in private/telegram-bot/.env as TELEGRAM_BOT_TOKEN.'
+Write-Output 'Use scripts/telegram_bot_reader.py with the same local database as the public history reader. See INTEGRATIONS.md.'
 if ($Action -eq 'Create') {
     Start-Process 'https://t.me/BotFather'
 }
