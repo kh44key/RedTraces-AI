@@ -9,6 +9,16 @@ from urllib.parse import urlparse
 
 from common.preprocessing import preprocess_text
 
+CVE_REFERENCE = re.compile(r"\bCVE-\d{4}-\d{4,9}\b", re.I)
+EMAIL_REFERENCE = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@((?:[a-z0-9-]{1,63}\.)+[a-z]{2,24})\b",re.I)
+
+def reference_metadata(value: str) -> dict[str, list[str]]:
+    """These are references, not malicious indicators. Minimize email data."""
+    return {
+        "cves": sorted({v.upper() for v in CVE_REFERENCE.findall(value)}),
+        "redacted_emails": sorted({"[redacted]@"+v.lower() for v in EMAIL_REFERENCE.findall(value)}),
+    }
+
 HASH_PATTERN = re.compile(
     r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32})(?![0-9a-fA-F])"
 )
@@ -123,6 +133,7 @@ def enrich_metadata(metadata: dict[str, Any], text: str | None) -> dict[str, Any
     return {
         **metadata,
         "preprocessing": preprocessing.metadata(),
+        "references": reference_metadata(preprocessing.text),
         "iocs": iocs,
         "ioc_count": sum(len(values) for values in iocs.values()),
     }

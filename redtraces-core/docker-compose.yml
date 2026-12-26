@@ -68,7 +68,7 @@ services:
       REDDIT_SUBREDDITS: ${REDDIT_SUBREDDITS:-netsec,cybersecurity,blackhat}
       REDDIT_DISCOVERY_ENABLED: ${REDDIT_DISCOVERY_ENABLED:-true}
       REDDIT_MAX_SUBREDDITS: ${REDDIT_MAX_SUBREDDITS:-20}
-      CTI_KEYWORDS: ${CTI_KEYWORDS:-ransomware,CVE,zero-day,0day,exploit,botnet,stealer,infostealer,malware,data leak,breach,initial access,access broker,phishing}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
       CTI_FILTER_CONTENT: ${CTI_FILTER_CONTENT:-true}
       NOISE_FILTER_ENABLED: ${NOISE_FILTER_ENABLED:-true}
       NOISE_MIN_TEXT_LENGTH: ${NOISE_MIN_TEXT_LENGTH:-12}
@@ -105,7 +105,7 @@ services:
       DISCORD_INCLUDE_BOTS: ${DISCORD_INCLUDE_BOTS:-false}
       DISCORD_DISCOVERY_ENABLED: ${DISCORD_DISCOVERY_ENABLED:-false}
       DISCORD_CHANNEL_KEYWORDS: ${DISCORD_CHANNEL_KEYWORDS:-}
-      CTI_KEYWORDS: ${CTI_KEYWORDS:-ransomware,CVE,zero-day,0day,exploit,botnet,stealer,infostealer,malware,data leak,breach,initial access,access broker,phishing}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
       CTI_FILTER_CONTENT: ${CTI_FILTER_CONTENT:-true}
       NOISE_FILTER_ENABLED: ${NOISE_FILTER_ENABLED:-true}
       NOISE_MIN_TEXT_LENGTH: ${NOISE_MIN_TEXT_LENGTH:-12}
@@ -145,7 +145,7 @@ services:
       AUTODISCOVERY_QUERY_DELAY_SECONDS: ${AUTODISCOVERY_QUERY_DELAY_SECONDS:-5}
       AUTODISCOVERY_REQUEST_TIMEOUT_SECONDS: ${AUTODISCOVERY_REQUEST_TIMEOUT_SECONDS:-30}
       AUTODISCOVERY_RETRY_ATTEMPTS: ${AUTODISCOVERY_RETRY_ATTEMPTS:-4}
-      CTI_KEYWORDS: ${CTI_KEYWORDS:-ransomware,CVE,zero-day,0day,exploit,botnet,stealer,infostealer,malware,data leak,breach,initial access,access broker,phishing}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
       CTI_FILTER_CONTENT: ${CTI_FILTER_CONTENT:-true}
       NOISE_FILTER_ENABLED: ${NOISE_FILTER_ENABLED:-true}
       NOISE_MIN_TEXT_LENGTH: ${NOISE_MIN_TEXT_LENGTH:-12}
@@ -185,7 +185,7 @@ services:
       TELEGRAM_AUTO_JOIN: ${TELEGRAM_AUTO_JOIN:-true}
       TELEGRAM_MAX_CHANNELS: ${TELEGRAM_MAX_CHANNELS:-20}
       TELEGRAM_BACKFILL_LIMIT: ${TELEGRAM_BACKFILL_LIMIT:-100}
-      CTI_KEYWORDS: ${CTI_KEYWORDS:-ransomware,CVE,zero-day,0day,exploit,botnet,stealer,infostealer,malware,data leak,breach,initial access,access broker,phishing}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
       CTI_FILTER_CONTENT: ${CTI_FILTER_CONTENT:-true}
       NOISE_FILTER_ENABLED: ${NOISE_FILTER_ENABLED:-true}
       NOISE_MIN_TEXT_LENGTH: ${NOISE_MIN_TEXT_LENGTH:-12}
@@ -235,7 +235,7 @@ services:
       DARKWEB_MAX_DEPTH: ${DARKWEB_MAX_DEPTH:-2}
       DARKWEB_MAX_PAGES_PER_TARGET: ${DARKWEB_MAX_PAGES_PER_TARGET:-100}
       DARKWEB_USER_AGENT: ${DARKWEB_USER_AGENT:-redtracesai-research/0.1}
-      CTI_KEYWORDS: ${CTI_KEYWORDS:-ransomware,CVE,zero-day,0day,exploit,botnet,stealer,infostealer,malware,data leak,breach,initial access,access broker,phishing}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
       CTI_FILTER_CONTENT: ${CTI_FILTER_CONTENT:-true}
       NOISE_FILTER_ENABLED: ${NOISE_FILTER_ENABLED:-true}
       NOISE_MIN_TEXT_LENGTH: ${NOISE_MIN_TEXT_LENGTH:-12}

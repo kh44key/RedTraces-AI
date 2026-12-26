@@ -3,13 +3,17 @@
 # optional collectors and offline STIX/Sigma/YARA tooling.
 asyncpg>=0.29,<1
 fastapi>=0.115,<1
+pwdlib[argon2]>=0.2,<1
 joblib>=1.4,<2
-scikit-learn>=1.5,<2
+scikit-learn==1.9.1
+datasketch==2.1.0
 scipy>=1.11,<2
 PySocks>=1.7,<2
 python-dotenv>=1.0,<2
 redis>=5.0,<7
+requests[socks]>=2.32,<3
 SQLAlchemy[asyncio]>=2.0,<3
+stem>=1.8,<2
 structlog>=24.4,<26
 telethon>=1.38,<2
 uvicorn[standard]>=0.30,<1

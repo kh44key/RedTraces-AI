@@ -6,6 +6,8 @@ x-api: &api
   restart: unless-stopped
   env_file: .env
   environment:
+    REDTRACES_TELEGRAM_CHANNELS: ""
+    RT_DASHBOARD_PORT: ${DASHBOARD_PORT:-5174}
     PKCERT_DB_HOST: mysql
     PKCERT_DB_USER: pkcert
   depends_on:
@@ -17,11 +19,19 @@ x-api: &api
     timeout: 5s
     retries: 5
     start_period: 30s
+x-redtraces-core-environment: &redtraces-core-environment
+  DATABASE_URL: postgresql+asyncpg://redtraces:${REDTRACES_DB_PASSWORD:?Set REDTRACES_DB_PASSWORD in .env}@redtraces-postgres:5432/redtracesai
+  REDIS_URL: redis://redtraces-redis:6379/0
+  FRONTEND_ORIGIN: http://localhost:${DASHBOARD_PORT:-3000},http://127.0.0.1:${DASHBOARD_PORT:-3000},http://localhost:3500,http://127.0.0.1:3500,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174
+  SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+  OUTPUT_DIRECTORY: /output
+  TELEGRAM_LEGACY_API_URL: http://telegram:8000
+  CTI_KEYWORDS: ${CTI_KEYWORDS:-}
 services:
   dashboard:
     build: .
-    # Override DASHBOARD_PORT=3500 on hosts where Windows reserves port 3000.
-    ports: ["127.0.0.1:${DASHBOARD_PORT:-3000}:3000"]
+    # Match the local dashboard origins used by the collectors.
+    ports: ["127.0.0.1:${DASHBOARD_PORT:-5174}:3000"]
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
@@ -51,20 +61,42 @@ services:
     volumes: ["telegram-data:/data"]
   twitter:
     <<: *api
+    env_file:
+      - .env
+      - path: ${REDTRACES_LEGACY_ENV:-../RedTraces-AI/redtracesai/.env}
+        required: false
     command: ["uvicorn", "twitter_collector:app", "--host", "0.0.0.0", "--port", "8000"]
     ports: ["127.0.0.1:8102:8000"]
     volumes: ["x-data:/data"]
   facebook:
     <<: *api
+    env_file:
+      - .env
+      - path: ${REDTRACES_LEGACY_ENV:-../RedTraces-AI/redtracesai/.env}
+        required: false
     command: ["uvicorn", "facebook_collector:app", "--host", "0.0.0.0", "--port", "8000"]
     ports: ["127.0.0.1:8103:8000"]
     volumes: ["facebook-data:/data"]
   instagram:
     <<: *api
+    env_file:
+      - .env
+      - path: ${REDTRACES_LEGACY_ENV:-../RedTraces-AI/redtracesai/.env}
+        required: false
+    environment:
+      RT_DASHBOARD_PORT: ${DASHBOARD_PORT:-3000}
+      PKCERT_DB_HOST: mysql
+      PKCERT_DB_USER: pkcert
+      PKCERT_IG_USER: ${PKCERT_IG_USER:-}
+      PKCERT_IG_SESSIONFILE: /data/instagram.session
     command: ["uvicorn", "instagram_collector:app", "--host", "0.0.0.0", "--port", "8000"]
     ports: ["127.0.0.1:8104:8000"]
     volumes: ["instagram-data:/data"]
   forums:
+    environment:
+      FORUM_PUBLIC_RSS_ENABLED: ${FORUM_PUBLIC_RSS_ENABLED:-true}
+      REDTRACES_TELEGRAM_CHANNELS: ""
+      RT_DASHBOARD_PORT: ${DASHBOARD_PORT:-5174}
     build:
       context: .
       dockerfile: docker/api.Dockerfile
@@ -86,6 +118,7 @@ services:
     env_file: .env
     environment:
       UNIFIED_CTI_DATABASE_URL: sqlite:////data/unified_cti.db
+      REDTRACES_TELEGRAM_CHANNELS: ""
     volumes: ["unified-data:/data"]
     restart: unless-stopped
     healthcheck:
@@ -98,9 +131,7 @@ services:
     environment:
       POSTGRES_DB: redtracesai
       POSTGRES_USER: redtraces
-      # A local-only default keeps first startup working. Set
-      # REDTRACES_DB_PASSWORD in .env before exposing this stack anywhere.
-      POSTGRES_PASSWORD: ${REDTRACES_DB_PASSWORD:-redtraces-local}
+      POSTGRES_PASSWORD: ${REDTRACES_DB_PASSWORD:?Set REDTRACES_DB_PASSWORD in .env}
     volumes: ["redtraces-postgres-data:/var/lib/postgresql/data"]
     restart: unless-stopped
     healthcheck:
@@ -121,15 +152,43 @@ services:
     build:
       context: .
       dockerfile: docker/redtraces-core.Dockerfile
+      args:
+        WITH_SIGMA: "1"
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
-    environment: &redtraces-core-environment
-      DATABASE_URL: postgresql+asyncpg://redtraces:${REDTRACES_DB_PASSWORD:-redtraces-local}@redtraces-postgres:5432/redtracesai
-      REDIS_URL: redis://redtraces-redis:6379/0
-      FRONTEND_ORIGIN: http://localhost:${DASHBOARD_PORT:-3000},http://127.0.0.1:${DASHBOARD_PORT:-3000},http://localhost:3500,http://127.0.0.1:3500
-      OUTPUT_DIRECTORY: /output
-      TELEGRAM_LEGACY_API_URL: http://telegram:8000
+    environment:
+      <<: *redtraces-core-environment
+      REDTRACES_BOOTSTRAP_ADMIN_USERNAME: ${REDTRACES_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      REDTRACES_BOOTSTRAP_ADMIN_PASSWORD: ${REDTRACES_BOOTSTRAP_ADMIN_PASSWORD:-}
+      REDTRACES_BOOTSTRAP_ADMIN_EMAIL: ${REDTRACES_BOOTSTRAP_ADMIN_EMAIL:-}
+      REDTRACES_OTP_PEPPER: ${REDTRACES_OTP_PEPPER:-}
+      # Local workstation convenience only. Never disable APT auth on a shared deployment.
+      REDTRACES_APT_AUTH_ENABLED: ${REDTRACES_APT_AUTH_ENABLED:-true}
+      REDTRACES_AUTH_ENABLED: ${REDTRACES_AUTH_ENABLED:-true}
+      URLHAUS_AUTH_KEY: ${URLHAUS_AUTH_KEY:-}
+      GREYNOISE_API_KEY: ${GREYNOISE_API_KEY:-}
+      IPQS_API_KEY: ${IPQS_API_KEY:-}
+      IOC_AUTO_ENRICH_ENABLED: ${IOC_AUTO_ENRICH_ENABLED:-true}
+      IOC_AUTO_ENRICH_INTERVAL_SECONDS: ${IOC_AUTO_ENRICH_INTERVAL_SECONDS:-14400}
+      IOC_AUTO_URLS_ENABLED: ${IOC_AUTO_URLS_ENABLED:-false}
+      CTI_SOURCE_TRUST_JSON: ${CTI_SOURCE_TRUST_JSON:-}
+      CTI_DEPLOY_ENABLED: ${CTI_DEPLOY_ENABLED:-false}
+      SIEM_TYPE: ${SIEM_TYPE:-}
+      SIEM_URL: ${SIEM_URL:-}
+      SIEM_RULE_ENDPOINT: ${SIEM_RULE_ENDPOINT:-}
+      SIEM_API_KEY: ${SIEM_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     ports: ["127.0.0.1:8200:8000"]
-    volumes: ["redtraces-output:/output"]
+    networks:
+      - default
+      - legacy-redtraces
+    volumes:
+      - redtraces-output:/output
+      - ./outputs/social-v2/runtime:/opt/social-model:ro
     restart: unless-stopped
     depends_on:
       redtraces-postgres:
@@ -137,11 +196,31 @@ services:
       redtraces-redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 30s
+  redtraces-db-backup:
+    image: postgres:16-alpine
+    environment:
+      PGHOST: redtraces-postgres
+      PGPORT: 5432
+      PGDATABASE: redtracesai
+      PGUSER: redtraces
+      PGPASSWORD: ${REDTRACES_DB_PASSWORD:?Set REDTRACES_DB_PASSWORD in .env}
+      BACKUP_INTERVAL_SECONDS: ${DB_BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAYS: ${DB_BACKUP_RETENTION_DAYS:-14}
+    volumes: ["redtraces-db-backups:/backups"]
+    entrypoint: ["/bin/sh", "/usr/local/bin/backup-loop.sh"]
+    restart: unless-stopped
+    networks: [default]
+    depends_on:
+      redtraces-postgres:
+        condition: service_healthy
+    configs:
+      - source: redtraces_backup_loop
+        target: /usr/local/bin/backup-loop.sh
   redtraces-telegram:
     build:
       context: .
@@ -159,10 +238,77 @@ services:
       TELEGRAM_AUTO_JOIN: ${REDTRACES_TELEGRAM_AUTO_JOIN:-false}
       TELEGRAM_MAX_CHANNELS: ${REDTRACES_TELEGRAM_MAX_CHANNELS:-20}
       TELEGRAM_BACKFILL_LIMIT: ${REDTRACES_TELEGRAM_BACKFILL_LIMIT:-100}
-      CTI_KEYWORDS: ${CTI_KEYWORDS:-ransomware,CVE,zero-day,0day,exploit,botnet,stealer,infostealer,malware,data leak,breach,initial access,access broker,phishing}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
       CTI_FILTER_CONTENT: ${CTI_FILTER_CONTENT:-true}
     volumes:
       - redtraces-telegram-session:/sessions
+      - redtraces-output:/output
+    restart: unless-stopped
+    depends_on:
+      redtraces-postgres:
+        condition: service_healthy
+      redtraces-redis:
+        condition: service_healthy
+  redtraces-tor:
+    image: dockurr/tor:latest
+    restart: unless-stopped
+    expose:
+      - "9050"
+      - "9051"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --socks5-hostname 127.0.0.1:9050 https://check.torproject.org/api/ip | grep -q '\"IsTor\":true'"]
+      interval: 30s
+      timeout: 20s
+      retries: 10
+      start_period: 45s
+  redtraces-darkweb:
+    image: redtracesai-darkweb_collector:latest
+    build:
+      context: .
+      dockerfile: docker/redtraces-core.Dockerfile
+    command: ["python", "-m", "collectors.darkweb_collector"]
+    env_file:
+      # Reuse the existing private collector configuration without copying
+      # credentials into this repository or exposing them in Compose output.
+      - path: ${REDTRACES_LEGACY_ENV:-../RedTraces-AI/redtracesai/.env}
+        required: false
+    environment:
+      <<: *redtraces-core-environment
+      TOR_SOCKS_PROXY: socks5h://redtraces-tor:9050
+      TOR_CONTROL_HOST: redtraces-tor
+      TOR_CONTROL_PORT: "9051"
+      DARKWEB_REQUIRE_TOR_CONTROL: "false"
+      # Bounded traversal is limited by the collector to links on the same
+      # approved onion host; no cross-site crawling or authentication.
+      DARKWEB_METADATA_ONLY: "false"
+      DARKWEB_MAX_DEPTH: "1"
+      DARKWEB_MAX_PAGES_PER_TARGET: "25"
+      DARKWEB_CRAWL_DELAY_SECONDS: "10"
+    volumes:
+      - redtraces-output:/output
+    restart: unless-stopped
+    depends_on:
+      redtraces-postgres:
+        condition: service_healthy
+      redtraces-redis:
+        condition: service_healthy
+      redtraces-tor:
+        condition: service_started
+  redtraces-autodiscovery:
+    image: redtracesai-autodiscovery_collector:latest
+    build:
+      context: .
+      dockerfile: docker/redtraces-core.Dockerfile
+    command: ["python", "-m", "collectors.autodiscovery_collector"]
+    env_file:
+      # Contains the already-configured Serper credential and search settings.
+      - path: ${REDTRACES_LEGACY_ENV:-../RedTraces-AI/redtracesai/.env}
+        required: false
+    environment:
+      <<: *redtraces-core-environment
+      AUTODISCOVERY_PROVIDER: serper
+      AUTODISCOVERY_QUERIES: ${AUTODISCOVERY_QUERIES:-}
+    volumes:
       - redtraces-output:/output
     restart: unless-stopped
     depends_on:
@@ -191,3 +337,11 @@ volumes:
   redtraces-postgres-data:
   redtraces-telegram-session:
   redtraces-output:
+  redtraces-db-backups:
+configs:
+  redtraces_backup_loop:
+    file: ./docker/backup-postgres.sh
+networks:
+  legacy-redtraces:
+    external: true
+    name: redtracesai_default

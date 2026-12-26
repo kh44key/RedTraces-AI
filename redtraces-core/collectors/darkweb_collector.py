@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import socket
 import time
@@ -22,7 +23,6 @@ from stem.control import Controller
 
 from common.cti import cti_keywords, env_flag, matches_cti_keywords
 from common.db import AsyncSessionFactory, engine, init_db
-from common.ioc import enrich_metadata
 from common.models import CollectedMessage
 from common.noise import evaluate_message
 
@@ -331,35 +331,33 @@ async def insert_post(source: str, target: str, post: dict[str, Any]) -> bool:
             language=noise.language,
         )
         return False
-    if post_url:
-        duplicate_query = (
-            select(CollectedMessage.id)
-            .where(
-                CollectedMessage.platform == "darkweb",
-                CollectedMessage.source == source,
-                CollectedMessage.url == post_url,
-            )
-            .limit(1)
+    safe_ref = hashlib.sha256((post_url or f"{source}:{post.get('thread_title') or ''}").encode("utf-8", errors="replace")).hexdigest()
+    duplicate_query = (
+        select(CollectedMessage.id)
+        .where(
+            CollectedMessage.platform == "darkweb",
+            CollectedMessage.source == source,
+            CollectedMessage.metadata_["content_reference_sha256"].astext == safe_ref,
         )
-        async with AsyncSessionFactory() as session:
-            if await session.scalar(duplicate_query) is not None:
-                return False
+        .limit(1)
+    )
+    async with AsyncSessionFactory() as session:
+        if await session.scalar(duplicate_query) is not None:
+            return False
 
     row = CollectedMessage(
         platform="darkweb",
         source=source,
-        raw_text=str(post.get("body") or ""),
-        author=str(post["author"]) if post.get("author") else None,
-        url=post_url,
+        raw_text="Dark-web content redacted; review safe claim metadata only.",
+        author=None,
+        url=None,
         posted_at=parse_timestamp(post.get("posted_at")),
-        metadata_=enrich_metadata(
-            {
-                "forum_name": str(post.get("forum_name") or source),
-                "thread_title": str(post.get("thread_title") or ""),
-                "noise": noise.metadata(),
-            },
-            analysis_text,
-        ),
+        metadata_={
+            "redacted": True,
+            "retention_policy": "metadata_only",
+            "content_reference_sha256": safe_ref,
+            "noise": noise.metadata(),
+        },
         attachments=[],
     )
     async with AsyncSessionFactory() as session:
@@ -369,9 +367,7 @@ async def insert_post(source: str, target: str, post: dict[str, Any]) -> bool:
     log.info(
         "darkweb_post_inserted",
         source=source,
-        url=post_url,
-        author=row.author,
-        fetched_iocs=row.metadata_["ioc_count"],
+        content_reference_sha256=safe_ref,
     )
     return True
 

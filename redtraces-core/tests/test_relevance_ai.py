@@ -20,6 +20,60 @@ class _Classifier:
 
 
 class RelevancePilotTest(unittest.TestCase):
+    def test_standalone_threshold_is_from_validation_and_uses_logit_margin(self):
+        from common.social_checkpoint import report_for
+        import json
+        import math
+        from pathlib import Path
+        report = {"domain": "test", "epoch": 1, "validation": [{"threshold": .47}],
+                  "standalone_test": {"threshold": .47,"confusion": [[1103,229],[167,1051]],
+                                      "accuracy": 2154/2550, "recall": 1051/1218}}
+        with patch.object(Path, "read_text", return_value=json.dumps(report)):
+            self.assertAlmostEqual(report_for(Path("."))["threshold"], math.log(.47/.53))
+        report["standalone_test"]["threshold"] = .25
+        with patch.object(Path, "read_text", return_value=json.dumps(report)):
+            with self.assertRaises(ValueError):
+                report_for(Path("."))
+
+    def test_names_served_checkpoint_and_falls_back_on_load_failure(self):
+        checkpoint = {"name": "SecureBERT · Social v3", "pipeline": _Classifier(), "report": {
+            "domain": "test", "threshold": .2, "rows": {"test": 10},
+            "test": {"accuracy": .8, "recall": .9}}}
+        self.addCleanup(relevance_ai._social.cache_clear)
+        relevance_ai._social.cache_clear()
+        with patch("common.social_checkpoint.load_checkpoint", return_value=checkpoint), patch.object(
+                relevance_ai, "model_status", return_value={"enabled": True}):
+            result = relevance_ai.classify_social("A sufficiently long English message.", "en")
+            self.assertEqual(result["model"], checkpoint["name"])
+            self.assertEqual(result["label"], "relevant")
+        relevance_ai._social.cache_clear()
+        with patch("common.social_checkpoint.load_checkpoint", side_effect=ValueError), patch.object(
+                relevance_ai.joblib, "load", return_value=checkpoint):
+            self.assertIs(relevance_ai._social(), checkpoint)
+
+    def test_social_not_available_never_falls_back_to_report(self):
+        with patch.object(relevance_ai, "_social", return_value=None):
+            result = relevance_ai.classify_social("A sufficiently long social media post", "en")
+        self.assertEqual(result["label"], "unavailable")
+
+    def test_social_uses_saved_threshold_and_abstains(self):
+        artifact = {"pipeline": _Classifier(), "report": {
+            "domain": "test", "threshold": .45, "rows": {"test": 10},
+            "test": {"accuracy": .8, "recall": .9}}}
+        with patch.object(relevance_ai, "_social", return_value=artifact), patch.object(
+                relevance_ai, "model_status", return_value={"enabled": True}):
+            for text, language in [("short", "en"), ("A sufficiently long input", "fr")]:
+                self.assertEqual(relevance_ai.classify_social(text, language)["label"], "not_evaluated")
+            result = relevance_ai.classify_social("A sufficiently long social media post", "en")
+            self.assertEqual(result["label"], "low_relevance")
+            self.assertEqual(result["margin"], .4)
+            self.assertFalse(result["auto_filter"])
+
+    def test_social_masks_identifiers(self):
+        from ml.social_dataset import normalize
+        text = "Alert @author USER@example.org https://example.org/path?private=test"
+        self.assertEqual(normalize(text), "alert USER EMAIL URL")
+
     def test_missing_model_fails_open(self) -> None:
         with patch.dict(os.environ, {"CTI_RELEVANCE_MODEL_PATH": "missing-model.joblib"}):
             relevance_ai._load.cache_clear()

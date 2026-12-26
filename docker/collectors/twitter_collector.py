@@ -5,6 +5,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from urllib.request import Request as UrlRequest, urlopen
 
 import mysql.connector
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -28,6 +29,7 @@ MYSQL_CONFIG = mysql_config("x_leaks_db")
 USERNAME = get_secret("X_USERNAME")
 AUTH_TOKEN = get_secret("X_AUTH_TOKEN")
 CT0 = get_secret("X_CT0")
+SERPER_API_KEY = get_secret("SERPER_API_KEY")
 # =========================================================================
 
 
@@ -437,6 +439,63 @@ def handle_tweet(tweet_id, author_id, author_username, text, created_at):
     save_matched_leak(record)
 
 
+def search_x_via_serper(query: str, limit: int = 10) -> int:
+    """Fallback discovery for public X posts when the session API is cooling.
+
+    Only real x.com status URLs are accepted. The source URL is retained in
+    the record text so analysts can open and verify the original post.
+    """
+    if not SERPER_API_KEY:
+        return 0
+
+    payload = json.dumps({"q": f"site:x.com {query}", "num": limit}).encode()
+    request = UrlRequest(
+        "https://google.serper.dev/search",
+        data=payload,
+        headers={
+            "X-API-KEY": SERPER_API_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[Serper X fallback] Request failed: {exc}")
+        return 0
+
+    inserted = 0
+    for result in body.get("organic", []):
+        link = str(result.get("link") or "")
+        match = re.search(
+            r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([^/]+)/status/(\d+)",
+            link,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        username, post_id = match.groups()
+        title = str(result.get("title") or "").strip()
+        snippet = str(result.get("snippet") or "").strip()
+        text = " — ".join(part for part in (title, snippet) if part)
+        if not text:
+            continue
+        before = analyze_text(text)[0]
+        if not before:
+            continue
+        handle_tweet(
+            tweet_id=post_id,
+            author_id="serper-public-index",
+            author_username=username,
+            text=f"{text}\nSource: {link}",
+            created_at=result.get("date") or datetime.now(timezone.utc),
+        )
+        inserted += 1
+    print(f"[Serper X fallback] Accepted {inserted} verified X result(s).")
+    return inserted
+
+
 # =========================================================================
 # TWSCRAPE BACKGROUND WORKER
 # =========================================================================
@@ -461,10 +520,26 @@ async def run_twscrape_poll():
 
     try:
         if USERNAME and AUTH_TOKEN and CT0:
-            await api.pool.add_account_cookies(USERNAME, cookie_str)
-        print(f"[+] Account '{USERNAME}' cookies synchronized.")
+            # twscrape <=0.17 exposed add_account_cookies(), while newer
+            # releases accept a cookie string through add_account(). Support
+            # both so an image refresh does not silently disable X polling.
+            existing = await api.pool.get_account(USERNAME)
+            if existing is not None:
+                # Restarting the process must not clear persisted rate limits.
+                print("[X] Keeping the existing account and endpoint cooldowns.")
+            elif hasattr(api.pool, "add_account_cookies"):
+                await api.pool.add_account_cookies(USERNAME, cookie_str)
+            else:
+                await api.pool.add_account(
+                    USERNAME,
+                    "",
+                    "",
+                    "",
+                    cookies=cookie_str,
+                )
+        print("[X] Account setup complete.")
     except Exception as e:
-        print(f"[*] Cookie sync note: {e}")
+        print("[X] Account setup issue:", type(e).__name__)
 
     # twscrape rotates requests across every active account on its own
     accounts = await api.pool.get_all()
@@ -484,10 +559,15 @@ async def run_twscrape_poll():
     print("[+] Zero-cost TWSCRAPE monitor active...")
 
     while True:
+        statuses = await pool_status()
+        if not any(row["status"] == "online" for row in statuses):
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+            continue
         for query in search_queries:
             try:
-                tweets = await gather(
-                    api.search(query, limit=TWEETS_PER_BATCH)
+                tweets = await asyncio.wait_for(
+                    gather(api.search(query, limit=TWEETS_PER_BATCH)),
+                    timeout=20,
                 )
                 for tweet in tweets:
                     handle_tweet(
@@ -497,8 +577,11 @@ async def run_twscrape_poll():
                         text=tweet.rawContent,
                         created_at=tweet.date,
                     )
+                if not tweets:
+                    await asyncio.to_thread(search_x_via_serper, query, 10)
             except Exception as e:
                 print(f"[twscrape search info] Notice: {e}")
+                await asyncio.to_thread(search_x_via_serper, query, 10)
 
         target_users = get_monitored_channels_from_db()
         for target_user in target_users:
@@ -546,7 +629,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[
+        f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+        for port in ("3000", os.getenv("RT_DASHBOARD_PORT", "5174"))
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -943,7 +1029,3 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(app, host="127.0.0.1", port=8102, reload=False)
-
-
-
-

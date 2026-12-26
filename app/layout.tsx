@@ -3,6 +3,7 @@ import "./globals.css";
 import "./console.css";
 import "./kinetic.css";
 import "./agency.css";
+import "./atlas.css";
 export const metadata: Metadata = {
   title: "RedTraces AI — Threat Intelligence",
   description:

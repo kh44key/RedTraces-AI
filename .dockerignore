@@ -11,4 +11,11 @@
 !docker/**
 !redtraces-core/
 !redtraces-core/**
+redtraces-core/frontend/node_modules
+redtraces-core/frontend/node_modules/**
 docker/**/__pycache__
+**/.env
+**/.env.local
+**/*.session
+**/__pycache__
+**/*.pyc

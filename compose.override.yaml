@@ -1,0 +1,42 @@
+# Local social collection and scheduled PostgreSQL archives.
+services:
+  dashboard:
+    command: ["node", "/opt/desk/server.mjs", "/opt/desk/site", "3000"]
+    volumes:
+      - ./outputs/dashboard-static:/opt/desk/site:ro
+      - ./scripts/dashboard-server.mjs:/opt/desk/server.mjs:ro
+  redtraces-autodiscovery:
+    profiles: ["autodiscovery"]
+  facebook:
+    environment:
+      REDTRACES_TELEGRAM_CHANNELS: ""
+      RT_DASHBOARD_PORT: ${DASHBOARD_PORT:-5174}
+      SERPER_API_KEY: ""
+  instagram:
+    environment:
+      REDTRACES_TELEGRAM_CHANNELS: ""
+      RT_DASHBOARD_PORT: ${DASHBOARD_PORT:-5174}
+      SERPER_API_KEY: ""
+      IG_INITIAL_RETRY_AT: ${IG_INITIAL_RETRY_AT:-0}
+    volumes:
+      - ./docker/collectors/instagram_collector.py:/app/instagram_collector.py:ro
+  twitter:
+    environment:
+      REDTRACES_TELEGRAM_CHANNELS: ""
+      RT_DASHBOARD_PORT: ${DASHBOARD_PORT:-5174}
+      SERPER_API_KEY: ""
+    volumes:
+      - ./docker/collectors/twitter_collector.py:/app/twitter_collector.py:ro
+  redtraces-darkweb:
+    environment:
+      # Use the landing-page adapter until genuine per-site parsers are configured.
+      DARKWEB_METADATA_ONLY: "true"
+      DARKWEB_REQUEST_TIMEOUT_SECONDS: "25"
+      DARKWEB_RETRY_ATTEMPTS: "1"
+  redtraces-db-backup:
+    volumes:
+      - type: bind
+        source: ${REDTRACES_BACKUP_DIR:-./private/postgres/scheduled}
+        target: /backups
+        bind:
+          create_host_path: false

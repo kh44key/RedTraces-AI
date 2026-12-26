@@ -10,6 +10,9 @@ data/
 models/*.ftz
 models/*.bin
 models/*.joblib
+ml/artifacts/
+ml/outputs/two_stage_pilot/*.joblib
+ml/outputs/two_stage_pilot/*_errors.jsonl
 output/stix_bundles/*.json
 !output/stix_bundles/.gitkeep
 output/sigma_rules/*.yml

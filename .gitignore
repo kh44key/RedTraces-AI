@@ -31,6 +31,7 @@ debug.log
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -41,6 +42,7 @@ debug.log
 /work/
 /private_collectors/
 /private_collectors_updated/
+/private/
 /build/
 /db/
 /drizzle/
@@ -58,3 +60,15 @@ tsconfig.tsbuildinfo
 **/sessions/
 
 /docker/disk-copy-verified.txt
+**/*.sqlite3
+**/*.sqlite3-*
+**/*cookies*.txt
+**/facebook.txt
+**/insta.txt
+**/x.txt
+**/telegram-channels.txt
+*.log
+*.joblib
+/datasets/
+/redtraces-core/ml/**/test_predictions.csv
+/redtraces-core/ml/**/proof_pairs.csv

@@ -8,7 +8,17 @@ import {
   type ReactNode,
 } from "react";
 import { CountUp, TelemetryGlobe } from "./telemetry-motion";
-import { useAgencyMotion, IntelligenceStory } from "./agency-motion";
+import { useAgencyMotion } from "./agency-motion";
+import {AtlasHero,ProjectMenu,Library,Benchmarks,OverviewLinks,Ribbon,useAtlasMotion} from "./atlas";
+import {SocialMix, LocalAnalyzer} from "./social-insights";
+import { WatchDesk, Corroboration, ResponseReadiness, ArtifactDesk, FeedStatus } from "./evidence-views";
+import LiveConnections from "./live-connections";
+import LiveQualification from "./live-qualification";
+import FalseFlagReview from "./false-flag-review";
+import DarkWebClaims from "./darkweb-claims";
+import Investigations from "./investigations";
+import IOCReputation from "./ioc-reputation";
+import { apiRows, normalizeLiveSignal, indicatorsFromSignals } from "./live-data";
 import {
   Connections,
   ModuleView,
@@ -35,6 +45,8 @@ import {
 
 type View =
   | "overview"
+  | "library"
+  | "benchmarks"
   | "signals"
   | "watchlists"
   | "discovery"
@@ -45,14 +57,19 @@ type View =
   | "confidence"
   | "risk"
   | "attack"
+  | "falseflag"
   | "correlation"
   | "noise"
   | "rules"
   | "siem"
   | "review"
+  | "investigations"
   | "report"
   | "sources"
   | "connections"
+  | "reddit"
+  | "darkweb"
+  | "autodiscovery"
   | Source;
 type Detail = { title: string; label: string; body: ReactNode } | null;
 const menu: { section: string; items: [View, string, string][] }[] = [
@@ -60,9 +77,11 @@ const menu: { section: string; items: [View, string, string][] }[] = [
     section: "WORKSPACE",
     items: [
       ["overview", "Overview", "grid"],
+      ["library", "Dataset library", "layers"],
+      ["benchmarks", "Model evaluation", "pulse"],
       ["signals", "Live signals", "pulse"],
       ["watchlists", "Target watchlists", "target"],
-      ["discovery", "Auto-discovery", "compass"],
+      ["discovery", "Discovery archive", "compass"],
     ],
   },
   {
@@ -74,13 +93,15 @@ const menu: { section: string; items: [View, string, string][] }[] = [
       ["noise", "Noise filtering", "filter"],
       ["confidence", "Evidence confidence", "layers"],
       ["risk", "Risk scoring", "shield"],
-      ["attack", "ATT&CK heatmap", "grid"],
+      ["attack", "ATT&CK mapping", "grid"],
+      ["falseflag", "APT claim review", "shield"],
       ["correlation", "Source correlation", "network"],
     ],
   },
   {
     section: "OPERATIONS",
     items: [
+      ["investigations", "Analyst queue", "layers"],
       ["stix", "STIX store", "cube"],
       ["rules", "Rule library", "code"],
       ["siem", "SIEM deployments", "send"],
@@ -93,6 +114,9 @@ const menu: { section: string; items: [View, string, string][] }[] = [
     items: [
       ["sources", "All sources", "layers"],
       ["telegram", "Telegram", "send"],
+      ["reddit", "Reddit", "network"],
+      ["darkweb", "Dark web", "shield"],
+      ["autodiscovery", "Discovery history", "compass"],
       ["forums", "Dark forums", "globe"],
       ["twitter", "X / Twitter", "pulse"],
       ["facebook", "Facebook", "users"],
@@ -102,18 +126,22 @@ const menu: { section: string; items: [View, string, string][] }[] = [
   },
 ];
 const descriptions: Partial<Record<View, string>> = {
-  overview: "Connect the signals. Understand the threat.",
+  investigations: "Prioritize evidence, review relationships and propose detection rules.",
+  overview: "Monitor collection and review your evidence.",
+  library: "Explore public datasets, workbook counts and local snapshots.",
+  benchmarks: "Compare threat detection on the same evaluation records.",
   signals: "Collected content with its source, context and review status.",
   watchlists: "Give your investigations a focus, not just a keyword.",
   discovery:
-    "Find candidate sources by the conversations happening inside them.",
+    "Historical records only. Automatic discovery is paused.",
   qualification: "Inspect content relevance before deciding what to monitor.",
   tracing: "Follow visible forwarding evidence. Never invent missing hops.",
   iocs: "Extracted observables are a starting point, not proof of compromise.",
   stix: "Portable intelligence, with context and provenance preserved.",
   confidence: "Evidence strength is not the probability of maliciousness.",
   risk: "Explainable review priorities, not a guarantee of compromise.",
-  attack: "Technique coverage supported by the selected dataset.",
+  attack: "Review evidence-backed ATT&CK techniques against sourced reference profiles.",
+  falseflag: "Compare a public actor claim with sourced behavior patterns—without guessing attribution.",
   correlation:
     "Explore source relationships without assuming a shared attacker.",
   noise: "Less repetition. More context. A clearer signal.",
@@ -123,6 +151,9 @@ const descriptions: Partial<Record<View, string>> = {
   report: "A concise, exportable snapshot of this workspace.",
   sources: "Collection coverage and observable yield in one place.",
   connections: "Your existing collector services, in one workspace.",
+  reddit: "Relevant public Reddit discussions retained by the CTI collector.",
+  darkweb: "Assess public breach claims using provenance, independent corroboration, and human review—not claims as proof.",
+  autodiscovery: "Public CTI discoveries gathered through rate-conscious search techniques.",
 };
 const paths: Record<string, ReactNode> = {
   grid: (
@@ -556,6 +587,11 @@ function Orbit({ motion }: { motion: boolean }) {
   );
 }
 function ActivityChart({ signals, days }: { signals: Signal[]; days: number }) {
+  const allTime = days === 0;
+  if (allTime) {
+    const timestamps = signals.map(s => Date.parse(s.date)).filter(Number.isFinite);
+    days = Math.max(1, Math.ceil((Date.now() - Math.min(Date.now(), ...timestamps)) / 86400000));
+  }
   const [active, setActive] = useState<number | null>(null);
   const buckets = Array.from(
     { length: days === 1 ? 12 : days === 7 ? 7 : 10 },
@@ -621,7 +657,7 @@ function ActivityChart({ signals, days }: { signals: Signal[]; days: number }) {
       <svg
         viewBox={`0 0 ${W} ${H + 38}`}
         role="img"
-        aria-label={`${signals.length} signals across the last ${days} days`}
+        aria-label={`${signals.length} signals across ${allTime ? "the loaded date range" : `the last ${days} days`}`}
       >
         <defs>
           <linearGradient id="activity-fill" x1="0" x2="0" y1="0" y2="1">
@@ -893,11 +929,48 @@ function WatchForm({ save }: { save: (w: Watch) => void }) {
   );
 }
 
+function RelevanceCheck({ signal, endpoint }: { signal: Signal; endpoint: string }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  const social = ["Telegram", "Reddit", "X", "Facebook", "Instagram"].includes(signal.platform);
+  const check = async () => {
+    setBusy(true);
+    try {
+      const api = new URL(endpoint);
+      if (!["localhost", "127.0.0.1", "[::1]"].includes(api.hostname)) throw Error();
+      const response = await fetch(new URL("/api/ai/classify", api), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: signal.text, language: "en", profile: social ? "social" : "report" }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw Error();
+      const prediction = await response.json();
+      const label = prediction.label === "relevant" ? "CTI relevant" : "Low relevance";
+      setResult(prediction.label === "not_evaluated" ? "Not evaluated: insufficient English text."
+        : prediction.margin == null ? "Model unavailable. Review manually."
+        : label + " · " + prediction.model + " · margin " + prediction.margin.toFixed(2)
+          + " / threshold " + prediction.threshold.toFixed(2) + " (not a probability)");
+    } catch {
+      setResult("Could not classify locally. Check the core API or review manually.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="rt-notice">
+    <strong>AI triage · {social ? "Social posts" : "Reports"}</strong>
+    <p>English only · Runs locally. Relevance does not establish maliciousness.</p>
+    <Button primary disabled={busy || !signal.text.trim() || signal.text.length > 20000} onClick={check}>
+      {busy ? "Checking…" : "Check CTI relevance"}
+    </Button>
+    {result && <p role="status">{result}</p>}
+  </section>;
+}
+
 export default function IntelligenceConsole() {
-  const [view, setView] = useState<View>("overview"),
-    [demo, setDemo] = useState(true),
+  const [view, setView] = useState<View>(import.meta.env.VITE_LOCAL_INFERENCE_ONLY === "1" ? "noise" : "overview"),
+    [demo] = useState(false),
     [ready, setReady] = useState(false),
-    [days, setDays] = useState(7),
+    [days, setDays] = useState(0),
     [query, setQuery] = useState(""),
     [platform, setPlatform] = useState("All platforms"),
     [motion, setMotion] = useState(true),
@@ -914,15 +987,66 @@ export default function IntelligenceConsole() {
     [noiseFilter, setNoiseFilter] = useState("All decisions");
   const [ruleType, setRuleType] = useState("Sigma"),
     [ruleName, setRuleName] = useState("Network observable review"),
-    [ruleValue, setRuleValue] = useState("203.0.113.42");
+    [ruleValue, setRuleValue] = useState("");
+  const [aiText, setAiText] = useState("");
+  const inferenceOnly = import.meta.env.VITE_LOCAL_INFERENCE_ONLY === "1";
+  const historyView = view === "discovery" || view === "autodiscovery";
+  const [aiProfile, setAiProfile] = useState(inferenceOnly ? "social" : "report");
+  const lastFeed = useRef<{ path: string; rows: Signal[]; time: string } | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiResult, setAiResult] = useState<{
+    label: string;
+    margin: number | null;
+    model: string;
+  } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const agencyMotion = useAgencyMotion(view, ready, busy, motion);
+  useAtlasMotion(agencyMotion && ready,view);
+  const [page, setPage] = useState(0);
+  useEffect(()=>{setPage(0)},[view,query,platform,days]);
+  const pageSize=60;
+  const pageFor=(length:number)=>Math.min(page,Math.max(0,Math.ceil(length/pageSize)-1));
+  const pageStart=(length:number)=>pageFor(length)*pageSize;
+  const pages=(length:number)=>{
+    if(length<=pageSize)return null;
+    const current=pageFor(length),max=Math.ceil(length/pageSize);
+    return <div className="ax-pages">
+      <span aria-live="polite">{(current*pageSize+1).toLocaleString()}–{Math.min(length,(current+1)*pageSize).toLocaleString()} of {length.toLocaleString()}</span>
+      <button disabled={!current} onClick={()=>setPage(current-1)}>← Previous</button>
+      <button disabled={current+1>=max} onClick={()=>setPage(current+1)}>Next →</button>
+    </div>
+  };
+  const classifyWithAI = async () => {
+    const text = aiText.trim();
+    if (!text || aiBusy) return;
+    setAiBusy(true);
+    setAiResult(null);
+    try {
+      const response = await fetch(
+        `${urls.telegram.replace(/\/$/, "")}/api/ai/classify`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, language: "en", profile: aiProfile }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setAiResult(await response.json());
+    } catch {
+      setAiResult({
+        label: "unavailable",
+        margin: null,
+        model: "Local relevance API could not be reached",
+      });
+    } finally {
+      setAiBusy(false);
+    }
+  };
   useEffect(() => {
     try {
       const u = localStorage.getItem("redtraces-ai-collector-urls");
-      if (u) setUrls({ ...defaults, ...JSON.parse(u) });
-      const d = localStorage.getItem("redtraces-demo-mode");
-      if (d) setDemo(d !== "false");
+      if (u && !inferenceOnly) setUrls({ ...defaults, ...JSON.parse(u) });
       const w = localStorage.getItem("redtraces-demo-watches");
       if (w) setWatches(JSON.parse(w));
       const c = localStorage.getItem("redtraces-demo-candidates");
@@ -962,23 +1086,47 @@ export default function IntelligenceConsole() {
     return () => clearTimeout(t);
   }, [toast]);
   useEffect(() => {
+    if (!ready || demo) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) setRefresh(n => n + 1);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [ready, demo]);
+  useEffect(() => {
     if (!ready) return;
     let alive = true;
     const controller = new AbortController();
     setBusy(true);
-    setData(emptyData());
     if (demo) {
       setData(makeDemo());
       setBusy(false);
       return;
     }
     const next = emptyData();
+    if (inferenceOnly) {
+      // Explicit standalone mode for presenting local model behavior during a database outage.
+      fetch("http://127.0.0.1:8201/api/ai/status", {signal: controller.signal})
+        .then(response => {
+          if (!response.ok) throw new Error();
+          return response.json();
+        })
+        .then(status => { next.noise.relevance_model = status; })
+        .catch(() => { next.errors.push("local classifier"); })
+        .finally(() => {
+          if (alive) {
+            next.loaded = true;
+            setData(next);
+            setBusy(false);
+          }
+        });
+      return () => { alive = false; controller.abort(); };
+    }
     const get = async (path: string, label: string) => {
       try {
         const res = await fetch(path, {
           signal: AbortSignal.any([
             controller.signal,
-            AbortSignal.timeout(8000),
+            AbortSignal.timeout(label === "Collected signals" ? 25000 : 10000),
           ]),
         });
         if (!res.ok) throw Error(String(res.status));
@@ -989,12 +1137,35 @@ export default function IntelligenceConsole() {
       }
     };
     const core = urls.telegram.replace(/\/$/, "");
+    const collected = async (platformName: string) => {
+      const pageSize = 5000;
+      const items: Record<string, unknown>[] = [];
+      let total = 0;
+      do {
+        const page = await get(`${core}/api/messages?platform=${platformName}&limit=${pageSize}&offset=${items.length}`, "Collected signals");
+        if (!page || controller.signal.aborted) return null;
+        if (!items.length) total = Number(page.total ?? apiRows(page).length);
+        const rows = apiRows(page);
+        if (!Number.isSafeInteger(total) || total < 0 || (!rows.length && items.length < total)) {
+          next.errors.push("Collected signals");
+          return null;
+        }
+        items.push(...rows);
+        if (items.length >= 50000 && items.length < total) {
+          next.errors.push("Latest 50,000 records shown for " + platformName);
+          break;
+        }
+      } while (items.length < total);
+      return { items };
+    };
     Promise.all([
-      get(`${core}/api/messages?limit=200`, "Telegram signals"),
+      Promise.all(["telegram","reddit","darkweb","facebook","instagram","x",...(historyView?["autodiscovery"]:[])].map(collected))
+        .then(pages=>pages.some(Boolean) ? {items:pages.flatMap(page=>page?.items ?? [])}: null),
       get(`${core}/api/intelligence/iocs?limit=1000`, "IOC store"),
       get(`${core}/api/artifacts`, "Artifacts"),
       get(`${core}/api/layer2/metrics`, "Noise metrics"),
       get(`${core}/api/siem/push-log`, "SIEM log"),
+      get(`${core}/leaks?limit=1000`, "Telegram collector feed"),
       ...(["forums", "twitter", "facebook", "instagram"] as Source[]).map((s) =>
         get(
           urls[s].replace(/\/$/, "") +
@@ -1004,89 +1175,37 @@ export default function IntelligenceConsole() {
           s,
         ),
       ),
-    ]).then(([messages, iocs, artifacts, noise, siem, ...social]) => {
+    ]).then(([messages, iocs, artifacts, noise, siem, telegram, ...social]) => {
+      if (!alive) return;
       type Row = Record<string, unknown>;
-      const normalize = (r: Row, p: string, i: number): Signal => {
-        const metadata =
-          r.metadata && typeof r.metadata === "object"
-            ? (r.metadata as Row)
-            : {};
-        const iocs =
-          metadata.iocs && typeof metadata.iocs === "object"
-            ? (metadata.iocs as Row)
-            : {};
-        const extracted = Object.values(iocs).flatMap((v) =>
-          Array.isArray(v)
-            ? v.filter((item): item is string => typeof item === "string")
-            : [],
-        );
-        return {
-          id: `${p}-${String(r.id ?? i)}`,
-          title: String(
-            r.title ??
-              r.page_title ??
-              r.raw_text ??
-              r.text ??
-              r.content ??
-              r.content_snippet ??
-              r.message ??
-              r.description ??
-              "Collected post",
-          ).slice(0, 110),
-          text: String(
-            r.raw_text ??
-              r.text ??
-              r.content ??
-              r.content_snippet ??
-              r.message ??
-              r.description ??
-              r.title ??
-              "",
-          ),
-          source: String(
-            r.source ??
-              r.url ??
-              r.channel ??
-              r.channel_name ??
-              r.username ??
-              r.platform ??
-              p,
-          ),
-          platform: p,
-          date: String(
-            r.posted_at ??
-              r.message_date ??
-              r.collected_at ??
-              r.processed_at ??
-              r.timestamp ??
-              r.first_seen_utc ??
-              r.created_at ??
-              r.date ??
-              "",
-          ),
-          severity: String(r.severity ?? "Unrated"),
-          score: null,
-          status: "Unreviewed",
-          topic: "Collected content",
-          indicators: extracted,
-          forwardedFrom: undefined,
-        };
-      };
-      next.signals = (messages?.items || []).map((r: Row, i: number) =>
-        normalize(
+      next.signals = apiRows(messages).map((r: Row, i: number) =>
+        normalizeLiveSignal(
           r,
           String(r.platform || "Telegram").replace(/^telegram$/, "Telegram"),
           i,
         ),
       );
+      const feedKey = core + (historyView ? "/archive" : "/sources");
+      if (messages !== null) {
+        lastFeed.current = { path: feedKey, rows: next.signals.slice(), time: new Date().toLocaleTimeString() };
+      } else if (lastFeed.current?.path === feedKey) {
+        next.signals = lastFeed.current.rows.slice();
+        next.errors = next.errors.map(label => label === "Collected signals"
+          ? "Collected signals (stale · last loaded " + lastFeed.current?.time + ")" : label);
+      }
       social.forEach((d, i) => {
-        const rows = Array.isArray(d) ? d : d?.alerts || [];
+        const rows = apiRows(d);
         next.signals.push(
           ...rows.map((r: Row, j: number) =>
-            normalize(r, ["Dark web", "X", "Facebook", "Instagram"][i], j),
+            normalizeLiveSignal(r, ["Dark forums", "X", "Facebook", "Instagram"][i], j),
           ),
         );
       });
+      next.signals.push(...apiRows(telegram)
+        .filter(r => r.pipeline !== "redtraces-core")
+        .map((r, i) => normalizeLiveSignal(r, "Telegram", i)));
+      next.signals = [...new Map(next.signals.map(s => [s.id, s])).values()]
+        .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
       next.indicators = (iocs?.items || []).map((r: Row) => ({
         id: String(r.stix_id),
         value: String(r.ioc_value),
@@ -1097,6 +1216,7 @@ export default function IntelligenceConsole() {
         score: null,
         confidence: null,
       }));
+      next.indicators = indicatorsFromSignals(next.signals.filter(r=>r.platform!=="Auto-discovery"), next.indicators);
       next.artifacts = (artifacts?.items || []).map((r: Row) => ({
         name: String(r.name),
         type: String(r.artifact_type),
@@ -1105,6 +1225,7 @@ export default function IntelligenceConsole() {
       }));
       next.deployments = siem?.items || [];
       if (noise?.available) next.noise = noise;
+      else if (noise?.relevance_model) next.noise.relevance_model = noise.relevance_model;
       next.loaded = true;
       if (alive) {
         setData(next);
@@ -1115,7 +1236,7 @@ export default function IntelligenceConsole() {
       alive = false;
       controller.abort();
     };
-  }, [demo, ready, urls, refresh]);
+  }, [demo, ready, urls, refresh, historyView]);
   const notify = (s: string) => setToast(s);
   const go = (v: View) => {
     setView(v);
@@ -1124,15 +1245,18 @@ export default function IntelligenceConsole() {
     setPlatform("All platforms");
     window.scrollTo({ top: 0, behavior: "instant" });
   };
-  const setMode = (d: boolean) => {
-    setDemo(d);
-    localStorage.setItem("redtraces-demo-mode", String(d));
-    setQuery("");
-    setDetail(null);
+  const visit = (id:string) => go(id as View);
+  const useDraft = (value: string, format: string) => {
+    setRuleType(format);
+    setRuleName("Observed value for analyst review");
+    setRuleValue(value);
+    if (view !== "rules") go("rules");
+    else window.scrollTo({top:0,behavior:"instant"});
+    notify("Draft populated from evidence. No submission was made.");
   };
   const baseSignals = useMemo(
-    () => filterPeriod(data.signals, days),
-    [data.signals, days],
+    () => filterPeriod(data.signals, days).filter(row => (row.platform === "Auto-discovery") === historyView),
+    [data.signals, days, historyView],
   );
   const signals = baseSignals.filter(
     (s) =>
@@ -1171,14 +1295,16 @@ export default function IntelligenceConsole() {
             <dd>{s.date ? new Date(s.date).toLocaleString() : "Unknown"}</dd>
             <dt>Source claim</dt>
             <dd>Not independently verified</dd>
-            <dt>Relevance score</dt>
+            {demo && <><dt>Relevance score</dt>
             <dd>
               {s.score ?? "Unavailable"}
               {s.score !== null ? " / 100 · simulated" : ""}
-            </dd>
+            </dd></>}
             <dt>Forward origin</dt>
             <dd>{s.forwardedFrom || "Not available in this record"}</dd>
           </dl>
+          {s.platform === "Telegram" && <p className="rt-footnote">Telegram records are reserved for source review. AI processing requires a separate permission check.</p>}
+          {!demo && s.platform !== "Telegram" && !s.platform.startsWith("Dark") && <RelevanceCheck key={s.id} signal={s} endpoint={urls.telegram} />}
           <h3>Extracted observables</h3>
           {s.indicators.length ? (
             s.indicators.map((i) => (
@@ -1191,6 +1317,8 @@ export default function IntelligenceConsole() {
               No associated observable values supplied.
             </p>
           )}
+          <h3>ATT&CK mentions — analyst review required</h3>
+          {s.attackCandidates?.length ? s.attackCandidates.map((candidate) => <p key={candidate.technique_id}><strong>{candidate.technique_id}</strong> · unreviewed explicit mention<br />{candidate.evidence_excerpt}</p>) : <p className="rt-muted">No explicit ATT&CK technique ID found; this record is not automatically mapped.</p>}
           <p className="rt-notice">
             A relevant post or repeated claim is not proof of a breach. Verify
             context and provenance before taking action.
@@ -1223,6 +1351,8 @@ export default function IntelligenceConsole() {
       ),
     });
   const signalTable = (rows: Signal[], compact = false) => (
+    <>
+    {!compact && pages(rows.length)}
     <div className="rt-table-wrap">
       <table className="rt-table">
         <thead>
@@ -1237,7 +1367,7 @@ export default function IntelligenceConsole() {
           </tr>
         </thead>
         <tbody>
-          {rows.map((s) => (
+          {(compact ? rows : rows.slice(pageStart(rows.length), pageStart(rows.length)+pageSize)).map((s) => (
             <tr key={s.id}>
               <td>
                 <button
@@ -1281,6 +1411,7 @@ export default function IntelligenceConsole() {
       </table>
       {!rows.length && <Empty />}
     </div>
+    </>
   );
   const exportReport = () => {
     downloadFile(
@@ -1309,7 +1440,7 @@ export default function IntelligenceConsole() {
       <Panel>
         <Empty
           title="No live records are exposed for this module"
-          text="The connected API does not currently provide this workflow. Switch to Demo to explore it; no sample results are mixed into live data."
+          text="The connected API does not currently provide this workflow. Configure the corresponding backend before using it; results are never fabricated."
         />
       </Panel>
     );
@@ -1382,54 +1513,18 @@ export default function IntelligenceConsole() {
     </div>
   );
   let content: ReactNode;
-  if (view === "overview")
+  if (view === "library") content = <Library query={query}/>;
+  else if (view === "benchmarks") content = <Benchmarks/>;
+  else if (view === "overview")
     content = (
       <>
-        <section className="rt-hero">
-          <div className="rt-hero-copy">
-            <span className="rt-eyebrow">
-              <i className="rt-dot" /> THE INTELLIGENCE ADVANTAGE
-            </span>
-            <h2>
-              <span className="rt-hero-line">Less noise.</span>
-              <span className="rt-hero-line"><em>More perspective.</em></span>
-            </h2>
-            <p className="rt-hero-description">
-              Bring scattered signals into focus. Discover what matters, connect
-              the evidence, and move your investigation forward.
-            </p>
-            <div className="rt-row rt-gap rt-hero-actions">
-              <span className="rt-magnetic">
-              <Button primary icon="compass" onClick={() => go("discovery")}>
-                Start exploring
-              </Button>
-              </span>
-              <button className="rt-text-btn" onClick={() => go("watchlists")}>
-                Manage watchlists <Icon name="arrow" size={16} />
-              </button>
-            </div>
-            <div className="rt-hero-meta">
-              <span>
-                <Icon name="shield" size={13} /> Evidence-led analysis
-              </span>
-              <span>
-                <Icon name="globe" size={13} /> Cross-platform context
-              </span>
-            </div>
-          </div>
-          <div className="rt-portrait-reveal">
-            <div className="rt-portrait-parallax" data-parallax>
-              <img src="/images/cyber-portrait.jpg" width="1500" height="1128" alt="White cybernetic portrait with precision mechanical details" fetchPriority="high" decoding="async" />
-            </div>
-            <span className="rt-image-credit">GABRIELE MALASPINA / UNSPLASH</span>
-            <span className="rt-art-caption">HUMAN INSIGHT.<br/>MACHINE PRECISION.</span>
-          </div>
-        </section>
+        <AtlasHero active={agencyMotion} go={visit}/>
+        <div className="si-pair"><SocialMix/><LocalAnalyzer/></div>
         <div className="rt-stats">
           <Stat
-            label="Collected signals"
+            label="Loaded signals"
             value={signals.length}
-            sub={`In the last ${days} ${days === 1 ? "day" : "days"}`}
+            sub={days ? `In the last ${days} ${days === 1 ? "day" : "days"}` : "All loaded collector records"}
             icon="pulse"
             index={0}
           />
@@ -1461,7 +1556,7 @@ export default function IntelligenceConsole() {
             sub="Your collection footprint over time"
             action={
               <Pill>
-                Last {days} {days === 1 ? "day" : "days"}
+                {days ? `Last ${days} ${days === 1 ? "day" : "days"}` : "Loaded date range"}
               </Pill>
             }
           >
@@ -1540,7 +1635,7 @@ export default function IntelligenceConsole() {
             </button>
           </Panel>
         </div>
-        <IntelligenceStory motion={agencyMotion} onNavigate={(next)=>go(next as View)} />
+        <OverviewLinks go={visit}/>
       </>
     );
   else if (view === "signals")
@@ -1564,6 +1659,53 @@ export default function IntelligenceConsole() {
         {signalTable(signals)}
       </Panel>
     );
+  else if (!demo && view === "discovery") {
+    const discovered = signals.filter((s) => s.platform === "Auto-discovery");
+    content = (
+      <>
+        <section className="rt-pipeline">
+          {[
+            ["target", "Define scope", "Threat themes + organizations"],
+            ["search", "Run public searches", "Reports, advisories, social and pastes"],
+            ["filter", "Qualify content", "Relevance over source names"],
+            ["check", "Retain evidence", "Source URL + collection context"],
+          ].map((s, i) => (
+            <div key={s[1]}>
+              <span>0{i + 1}</span><Icon name={s[0]} size={23} />
+              <h3>{s[1]}</h3><p>{s[2]}</p>{i < 3 && <Icon name="arrow" />}
+            </div>
+          ))}
+        </section>
+        <div className="rt-stats three">
+          <Stat label="Public discoveries" value={discovered.length} sub="Currently loaded results" icon="compass" />
+          <Stat label="Reached sources" value={new Set(discovered.map((s) => s.source)).size} sub="Publicly indexed origins" icon="network" index={1} />
+          <Stat label="Extracted observables" value={discovered.reduce((n, s) => n + s.indicators.length, 0)} sub="Values retained with context" icon="scan" index={2} />
+        </div>
+        <Panel title="Discovery archive" sub="Previously saved records. Automatic discovery is paused.">
+          {signalTable(discovered)}
+        </Panel>
+      </>
+    );
+  }
+  else if (!demo && view === "qualification")
+    content = <LiveQualification base={urls.telegram} />;
+  else if (!demo && view === "tracing") {
+    const telegram = signals.filter(s => s.platform === "Telegram");
+    const visible = telegram.filter(s => s.forwardedFrom);
+    content = <Panel title="Observed forwarding metadata" sub="Coverage in the selected period. Only explicit forwarding references are counted.">
+      <div className="ev-kpis">
+        <div><small>Telegram records checked</small><b>{telegram.length.toLocaleString()}</b></div>
+        <div><small>Source labels</small><b>{new Set(telegram.map(s => s.source).filter(Boolean)).size}</b></div>
+        <div><small>With visible origin</small><b>{visible.length}</b></div>
+        <div><small>Without origin metadata</small><b>{telegram.length - visible.length}</b></div>
+      </div>
+      {visible.length ? <div className="rt-connection-grid">{visible.map(s=><article className="rt-connection-card" key={s.id}><h3>{s.source}</h3><p>{s.title}</p><p>Visible origin: {s.forwardedFrom}</p><small>Intermediate hops and original author are not established.</small></article>)}</div>
+        : <Empty title={telegram.length ? "No visible forwarding origins in these records" : "No Telegram records loaded in this time range"} text="A missing origin does not prove that a post was original. Hidden origins are never inferred." />}
+      {telegram.length > 0 && <button type="button" className="rt-btn" onClick={()=>detailSignal(telegram[0])}>Inspect a source record</button>}
+    </Panel>;
+  }
+  else if (!demo && view === "watchlists")
+    content = <WatchDesk rows={signals} inspect={detailSignal} />;
   else if (view === "watchlists")
     content = demoOnly(
       <>
@@ -1681,6 +1823,9 @@ export default function IntelligenceConsole() {
   else if (["iocs", "confidence", "risk", "stix"].includes(view))
     content = (
       <>
+        {view === "risk" && !demo && <Investigations api={urls.telegram} mode="risk" />}
+        {view === "confidence" && !demo && <Corroboration rows={signals} inspect={detailSignal} />}
+        {(view === "iocs" || view === "confidence") && <IOCReputation api={urls.telegram} />}
         <div className="rt-stats three">
           <Stat
             label="Loaded observables"
@@ -1719,9 +1864,9 @@ export default function IntelligenceConsole() {
           }
           sub={
             view === "risk"
-              ? "Demo priority combines type, recency and sightings; no real-world risk probability."
+              ? "Scores appear only when supplied by a connected scoring service. Missing scores are not fabricated."
               : view === "confidence"
-                ? "Demo evidence scores are illustrative, not model predictions."
+                ? "Sightings show repeated observations, not proof of maliciousness. Confidence requires a connected scoring service."
                 : "An extracted domain, URL or IP is not automatically malicious."
           }
           action={
@@ -1749,6 +1894,7 @@ export default function IntelligenceConsole() {
             </Button>
           }
         >
+          {pages(indicators.length)}
           <div className="rt-table-wrap">
             <table className="rt-table">
               <thead>
@@ -1775,6 +1921,7 @@ export default function IntelligenceConsole() {
                         ? a.confidence || 0
                         : a.score || 0),
                   )
+                  .slice(pageStart(indicators.length),pageStart(indicators.length)+pageSize)
                   .map((i) => (
                     <tr key={i.id}>
                       <td>
@@ -1844,6 +1991,7 @@ export default function IntelligenceConsole() {
   else if (view === "noise")
     content = (
       <>
+        {!inferenceOnly && <>
         <div className="rt-stats three">
           <Stat
             label="Processed messages"
@@ -1867,7 +2015,7 @@ export default function IntelligenceConsole() {
         <div className="rt-chart-grid">
           <Panel
             title="Why content was filtered"
-            sub="Click a category to inspect demo decisions"
+            sub="Counts from the filtering pipeline"
           >
             <div className="rt-bars">
               {Object.entries(data.noise.reasons).map(([reason, n]) => (
@@ -1912,6 +2060,82 @@ export default function IntelligenceConsole() {
             </p>
           </Panel>
         </div>
+        </>}
+        <Panel
+          title="AI-assisted relevance triage"
+          sub={
+            (aiProfile === "v4" ? data.noise.relevance_model?.v4?.model : aiProfile === "review" ? data.noise.relevance_model?.review?.model : aiProfile === "social" ? data.noise.relevance_model?.social?.model : data.noise.relevance_model?.model) ??
+            "Local model status is not available from the core API."
+          }
+          action={
+            <Pill tone={data.noise.relevance_model?.available ? "high" : "low"}>
+              {data.noise.relevance_model?.available ? "MODEL LOADED" : "UNAVAILABLE"}
+            </Pill>
+          }
+        >
+          {data.noise.relevance_model?.available ? (
+            <>
+              {aiProfile === "report" && <><div className="rt-step-list">
+                <div><span>01</span><b>Frozen test accuracy</b><Pill>{(data.noise.relevance_model.test_accuracy * 100).toFixed(1)}%</Pill></div>
+                <div><span>02</span><b>Relevant-message recall</b><Pill>{(data.noise.relevance_model.test_relevant_recall * 100).toFixed(1)}%</Pill></div>
+                <div><span>03</span><b>Test examples</b><Pill>{data.noise.relevance_model.test_rows.toLocaleString()}</Pill></div>
+                <div><span>04</span><b>Automatic rejection</b><Pill>{data.noise.relevance_model.auto_filter ? "Enabled" : "Off · advisory only"}</Pill></div>
+              </div>
+              <p className="rt-footnote">
+                {data.noise.relevance_model.scope}. Evaluation: {data.noise.relevance_model.evaluation_domain}. These figures are not measured on Telegram or dark-forum conversations; treat the prediction as a review aid, not a maliciousness verdict.
+              </p></>}
+              <div className="rt-form">
+                <label>
+                  English relevance model
+                  <select value={aiProfile} disabled={aiBusy} onChange={e => { setAiProfile(e.target.value); setAiResult(null); }}>
+                    <option value="report">Formal reports · pilot</option>
+                    {data.noise.relevance_model.v4?.available && <option value="v4">Social v4 · Full coverage</option>}
+                    {data.noise.relevance_model.review?.available && <option value="review">Social posts · Analyst review</option>}
+                    <option value="social" disabled={!data.noise.relevance_model.social?.available}>Social posts · {data.noise.relevance_model.social?.model || "unavailable"}</option>
+                  </select>
+                </label>
+                {aiProfile === "v4" && data.noise.relevance_model.v4?.available && <div className="rt-step-list">
+                  <div><span>01</span><b>Full benchmark accuracy</b><Pill>{(100*data.noise.relevance_model.v4.test_accuracy).toFixed(2)}%</Pill></div>
+                  <div><span>02</span><b>Relevant recall</b><Pill>{(100*data.noise.relevance_model.v4.test_relevant_recall).toFixed(2)}%</Pill></div>
+                  <div><span>03</span><b>Historical English posts</b><Pill>{data.noise.relevance_model.v4.test_rows.toLocaleString()}</Pill></div>
+                  <p className="rt-footnote">All CyberTweets benchmark posts were scored. The API skips unsupported languages and very short text. Live-feed accuracy is unmeasured.</p>
+                </div>}
+                {aiProfile === "review" && <div className="rt-step-list">
+                  <div><span>01</span><b>Full benchmark accuracy · 2,550 posts</b><Pill>84.75%</Pill></div>
+                  <div><span>02</span><b>Accuracy on 1,989 decided posts</b><Pill>91.86%</Pill></div>
+                  <div><span>03</span><b>Decision coverage</b><Pill>78%</Pill></div>
+                  <div><span>04</span><b>Deferred to analyst</b><Pill>561 · 22%</Pill></div>
+                  <p className="rt-footnote">Historical English CyberTweets benchmark. Uncertain messages require manual review. Nothing is discarded or submitted.</p>
+                </div>}
+                {aiProfile === "social" && data.noise.relevance_model.social?.available && (
+                  <p className="rt-footnote">{data.noise.relevance_model.social.model} · {(data.noise.relevance_model.social.test_accuracy * 100).toFixed(2)}% accuracy
+                    {" · "}{(data.noise.relevance_model.social.test_relevant_recall * 100).toFixed(2)}% recall on {data.noise.relevance_model.social.test_rows.toLocaleString()} CyberTweets benchmark posts. Not evaluated on this live feed.</p>
+                )}
+                <label>
+                  Try an English message locally
+                  <textarea
+                    disabled={aiBusy}
+                    value={aiText}
+                    maxLength={20000}
+                    onChange={(event) => { setAiText(event.target.value); setAiResult(null); }}
+                    placeholder="Paste a message to check whether the pilot considers it CTI-relevant. This endpoint does not store the submitted text."
+                  />
+                </label>
+                <Button primary disabled={aiBusy || !aiText.trim()} onClick={classifyWithAI}>
+                  {aiBusy ? "Checking…" : "Classify message"}
+                </Button>
+                {aiResult && (
+                  <p className="rt-footnote" role="status">
+                    Result: <b>{aiResult.label === "manual_review" ? "Manual review required" : aiResult.label}</b> · {aiResult.model}
+                    {aiResult.margin !== null && ` · decision margin ${aiResult.margin.toFixed(3)} (not a probability)`}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <Empty title="Model status unavailable" text="Start the core API and check its AI status before relying on classification." />
+          )}
+        </Panel>
         {demo && (
           <Panel
             title="Decision inspection"
@@ -1997,75 +2221,14 @@ export default function IntelligenceConsole() {
         </Panel>
       </>,
     );
-  else if (view === "attack")
-    content = demoOnly(
-      <Panel
-        title="ATT&CK technique coverage"
-        sub="Illustrative technique labels on synthetic messages; not an automatic ATT&CK classifier"
-      >
-        <div className="rt-heatmap">
-          {[
-            ["Initial access", "T1566", "T1190"],
-            ["Execution", "T1059", "T1204"],
-            ["Persistence", "T1078", "T1136"],
-            ["Credential access", "T1003", "T1110"],
-            ["Discovery", "T1087", "T1046"],
-            ["Exfiltration", "T1041", "T1567"],
-          ].map(([t, ...ids]) => (
-            <div key={t}>
-              <h3>{t}</h3>
-              {ids.map((id) => {
-                const count = signals.filter((s) => s.technique === id).length;
-                return (
-                  <button
-                    key={id}
-                    style={
-                      {
-                        "--strength": count
-                          ? Math.min(0.8, 0.12 + count / 40)
-                          : 0.025,
-                      } as CSSProperties
-                    }
-                    onClick={() =>
-                      setDetail({
-                        title: `${id} · ${t}`,
-                        label: "DEMO TECHNIQUE MAPPING",
-                        body: (
-                          <>
-                            <p>
-                              These mappings are sample annotations, not
-                              verified detections.
-                            </p>
-                            {signalTable(
-                              signals.filter((s) => s.technique === id),
-                              true,
-                            )}
-                          </>
-                        ),
-                      })
-                    }
-                  >
-                    <b>{id}</b>
-                    <span>{count} signals</span>
-                    <Icon name="arrow" size={14} />
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-        <div className="rt-heat-legend">
-          <span>No coverage</span>
-          {[0.05, 0.2, 0.4, 0.6, 0.8].map((n) => (
-            <i key={n} style={{ background: `rgba(235,243,236,${n})` }} />
-          ))}
-          <span>More observations</span>
-        </div>
-      </Panel>,
-    );
+  else if (view === "attack" || view === "investigations")
+    content = <Investigations key={view} api={urls.telegram} mode={view} />;
+  else if (view === "falseflag")
+    content = <FalseFlagReview />;
   else if (view === "correlation")
     content = (
       <>
+        {!demo && <Investigations api={urls.telegram} mode="correlation" />}
         <Panel
           title="Source constellation"
           sub="Source-to-platform membership only; edges do not imply shared actors or campaigns"
@@ -2122,6 +2285,8 @@ export default function IntelligenceConsole() {
     );
   else if (view === "sources")
     content = (
+      <>
+      <LiveConnections urls={urls} signals={data.signals} navigate={go} />
       <Panel
         title="Source inventory"
         sub="Select a source to inspect its collected messages"
@@ -2145,6 +2310,7 @@ export default function IntelligenceConsole() {
         </div>
         {!sources.length && <Empty />}
       </Panel>
+      </>
     );
   else if (view === "rules")
     content = (
@@ -2215,7 +2381,9 @@ export default function IntelligenceConsole() {
             positives in a lab.
           </p>
         </Panel>
+        {!demo && <ArtifactDesk rows={signals} inspect={detailSignal} useDraft={useDraft} mode="rules" />}
         <Panel title="Available artifacts">
+          {!data.artifacts.some(a=>a.type!=="stix") && <p className="rt-footnote">The server has no saved rules. Drafts downloaded above remain local files.</p>}
           <div className="rt-artifacts">
             {data.artifacts
               .filter((a) => a.type !== "stix")
@@ -2237,6 +2405,8 @@ export default function IntelligenceConsole() {
     );
   else if (view === "siem")
     content = (
+      <>
+      {!demo && <ResponseReadiness base={urls.telegram} openQueue={()=>go("investigations")} attempts={data.deployments.length} />}
       <Panel
         title="Deployment audit"
         sub="Read-only deployment history. This interface does not push rules into production."
@@ -2271,8 +2441,16 @@ export default function IntelligenceConsole() {
             />
           )}
         </div>
-      </Panel>
+      </Panel></>
     );
+  else if (!demo && view === "review")
+    content = <>
+      <ArtifactDesk rows={signals} inspect={detailSignal} useDraft={useDraft} mode="review" />
+      <Panel title="Unreviewed source evidence" sub="Recent source records with observable values. Record formal decisions in the analyst queue."
+        action={<Button onClick={()=>go("investigations")}>Open analyst queue</Button>}>
+        {signalTable(signals.filter(s=>s.status==="Unreviewed" && s.indicators.length>0).slice(0,30))}
+      </Panel>
+    </>;
   else if (view === "review")
     content = (
       <Panel
@@ -2299,7 +2477,7 @@ export default function IntelligenceConsole() {
           <h3>Scope and collection</h3>
           <p>
             This view contains {signals.length} messages from {sources.length}{" "}
-            observed sources over the selected {days}-day period. It includes{" "}
+            observed sources over {days ? `the selected ${days}-day period` : "the loaded date range"}. It includes{" "}
             {indicators.length} extracted observables and {high} high-priority
             messages. Counts refer to loaded, filtered records, not the entire
             database.
@@ -2329,17 +2507,37 @@ export default function IntelligenceConsole() {
         </div>
       </Panel>
     );
+  else if (["reddit", "darkweb", "autodiscovery"].includes(view)) {
+    const p = ({ reddit: "Reddit", darkweb: "Dark web", autodiscovery: "Auto-discovery" } as Record<string, string>)[view];
+    const rows = signals.filter((s) => s.platform === p);
+    content = (
+      <>
+        {view === "darkweb" && <DarkWebClaims />}
+        <div className="rt-stats three">
+          <Stat label={`${p} signals`} value={rows.length} sub="Loaded live records" icon="pulse" />
+          <Stat label="Observed sources" value={new Set(rows.map((s) => s.source)).size} sub="Distinct source identifiers" icon="layers" index={1} />
+          <Stat label="Extracted observables" value={rows.reduce((n, s) => n + s.indicators.length, 0)} sub="Retained with source context" icon="scan" index={2} />
+        </div>
+        <Panel title={`${p} intelligence feed`} sub="Collected records with source and observation time">
+          {signalTable(rows)}
+        </Panel>
+      </>
+    );
+  }
   else if (view === "connections")
     content = (
+      <>
+      <LiveConnections urls={urls} signals={data.signals} navigate={go} />
       <div className="rt-legacy">
         <Connections urls={urls} setUrls={setUrls} />
       </div>
+      </>
     );
   else {
     const p = (
       {
         telegram: "Telegram",
-        forums: "Dark web",
+        forums: "Dark forums",
         twitter: "X",
         facebook: "Facebook",
         instagram: "Instagram",
@@ -2353,6 +2551,8 @@ export default function IntelligenceConsole() {
         {signalTable(signals.filter((s) => s.platform === p))}
       </Panel>
     ) : (
+      <>
+      <FeedStatus label={p} rows={signals.filter(s=>s.platform===p)} />
       <div className="rt-legacy">
         <ModuleView
           key={view + urls[view as Source]}
@@ -2360,6 +2560,10 @@ export default function IntelligenceConsole() {
           url={urls[view as Source]}
         />
       </div>
+      <Panel title={p+" · stored evidence"} sub="Historical and recent records from connected stores, ordered by source date.">
+        {signalTable(signals.filter(s=>s.platform===p).slice(0,25))}
+      </Panel>
+      </>
     );
   }
   return (
@@ -2384,14 +2588,7 @@ export default function IntelligenceConsole() {
             <span className="rt-wordmark">Red<span>Traces</span></span><small>INTELLIGENCE WORKSPACE</small>
           </span>
         </button>
-        <div className="rt-workspace-chip">
-          <span className="rt-team-avatar">R</span>
-          <div>
-            <b>Research workspace</b>
-            <small>Threat intelligence team</small>
-          </div>
-          <Icon name="down" size={14} />
-        </div>
+        <ProjectMenu go={visit} active={agencyMotion}/>
         <nav aria-label="Main navigation">
           {menu.map((g) => (
             <div className="rt-nav-group" key={g.section}>
@@ -2406,7 +2603,7 @@ export default function IntelligenceConsole() {
                   <Icon name={icon} size={17} />
                   <span>{name}</span>
                   {id === "signals" && <small>{baseSignals.length}</small>}
-                  {id === "discovery" && <small className="rt-new">NEW</small>}
+                {id === "discovery" && <small className="rt-new">OFF</small>}
                 </button>
               ))}
             </div>
@@ -2451,7 +2648,7 @@ export default function IntelligenceConsole() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
-              <kbd>⌘ K</kbd>
+              <kbd>Ctrl K</kbd>
             </label>
             <button
               className="rt-icon-btn"
@@ -2467,7 +2664,7 @@ export default function IntelligenceConsole() {
             <button
               className="rt-notification rt-icon-btn"
               aria-label="Open review queue"
-              onClick={() => go("review")}
+              onClick={() => go(demo ? "review" : "investigations")}
             >
               <Icon name="bell" />
               {signals.some(
@@ -2477,7 +2674,7 @@ export default function IntelligenceConsole() {
             <span className="rt-avatar rt-top-avatar">RT</span>
           </div>
         </header>
-        <main id="rt-content" className="rt-main">
+        <main id="rt-content" className="rt-main" data-view={view}>
           <div className="rt-page-head">
             <div>
               <div className="rt-eyebrow">
@@ -2504,6 +2701,7 @@ export default function IntelligenceConsole() {
                   value={days}
                   onChange={(e) => setDays(Number(e.target.value))}
                 >
+                  <option value={0}>All collected data</option>
                   <option value={1}>Last 24 hours</option>
                   <option value={7}>Last 7 days</option>
                   <option value={30}>Last 30 days</option>
@@ -2517,11 +2715,11 @@ export default function IntelligenceConsole() {
           <div className="rt-mode-banner">
             <span>
               <i className={`rt-status-dot ${demo ? "demo" : ""}`} />
-              <b>{demo ? "Demo workspace" : "Live workspace"}</b>
+              <b>{inferenceOnly ? "Offline inference" : demo ? "Demo workspace" : "Live workspace"}</b>
               <span className="rt-mode-explainer">
-                {demo
+                {inferenceOnly ? "Local models only · No feeds or database access" : demo
                   ? "Synthetic data. Real possibilities. No external actions."
-                  : "Connected API records only. No sample fallback."}
+                  : "Actual API records · refreshes every 30s · collection status in Sources"}
               </span>
             </span>
             <div className="rt-row rt-gap">
@@ -2533,25 +2731,13 @@ export default function IntelligenceConsole() {
               >
                 <Icon name="refresh" size={14} />
               </button>
-              <div className="rt-mode-switch" aria-label="Data mode">
-                <button
-                  className={demo ? "active" : ""}
-                  aria-pressed={demo}
-                  onClick={() => setMode(true)}
-                >
-                  Demo
-                </button>
-                <button
-                  className={!demo ? "active" : ""}
-                  aria-pressed={!demo}
-                  onClick={() => setMode(false)}
-                >
-                  Live
-                </button>
-              </div>
+              <button className="rt-text-btn" onClick={() => go("sources")}>Collector status</button>
             </div>
           </div>
-          {!demo && data.errors.length > 0 && (
+          {inferenceOnly && view !== "noise" && <p role="status" style={{color:"#ffd0ce", padding:"12px", background:"#421316"}}>
+            Offline inference only · Open Noise filtering to test local models. Collection, database and review services are unavailable in this view.
+          </p>}
+          {!demo && data.errors.length > 0 && !["overview","library","benchmarks"].includes(view) && (
             <div className="rt-error" role="status">
               <Icon name="shield" />
               <span>
@@ -2563,7 +2749,7 @@ export default function IntelligenceConsole() {
               </button>
             </div>
           )}
-          {!ready || busy ? (
+          {(!ready || (busy && !data.loaded)) && !["overview","library","benchmarks"].includes(view) ? (
             <Panel>
               <div className="rt-loading" role="status">
                 <span />
@@ -2573,7 +2759,10 @@ export default function IntelligenceConsole() {
             </Panel>
           ) : (
             <div key={`${view}-${demo}`} className="rt-view">
-              {content}
+              {!inferenceOnly && !["overview","library","benchmarks"].includes(view) && <Ribbon view={view} signals={signals} go={visit}/>}
+              {inferenceOnly && view !== "noise" ? <Panel title="Full stack required">
+                <Button onClick={() => go("noise")}>Return to local classification</Button>
+              </Panel> : content}
             </div>
           )}
           <footer className="rt-footer">
@@ -2582,8 +2771,7 @@ export default function IntelligenceConsole() {
               context
             </span>
             <span>
-              {demo ? "DEMONSTRATION DATA" : "LIVE API MODE"} <i />{" "}
-              {signals.length} loaded signals in range
+              {inferenceOnly ? "LOCAL CLASSIFIER" : <>{demo ? "DEMONSTRATION DATA" : "LIVE API MODE"} <i />{" "}{signals.length} loaded signals in range</>}
             </span>
           </footer>
         </main>

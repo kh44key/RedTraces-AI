@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-from common.stix_store import DEFAULT_DATABASE_PATH, indicator_value_and_type
+DEFAULT_DATABASE_PATH = Path("/output/stix_store.sqlite3")
 
 
 DEFAULT_OUTPUT_DIRECTORY = Path("/output/sigma_rules")
@@ -92,6 +92,7 @@ def _stix_enrichment(
         if item.get("type") != "indicator":
             continue
         try:
+            from common.stix_store import indicator_value_and_type
             value, candidate_type = indicator_value_and_type(str(item["pattern"]))
         except (KeyError, ValueError):
             continue

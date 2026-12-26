@@ -26,12 +26,37 @@ from common.noise import evaluate_message
 GOOGLE_CSE_ENDPOINT = "https://customsearch.googleapis.com/customsearch/v1"
 SERPER_SEARCH_ENDPOINT = "https://google.serper.dev/search"
 DEFAULT_QUERIES = (
-    '("ransomware" OR "malware") '
-    '("indicators of compromise" OR "IOC") filetype:pdf'
+    '("cybersecurity" OR "cyber security") ("threat intelligence" OR SOC OR SIEM OR incident)'
     "||"
-    '("CVE" OR "zero-day") ("incident response" OR "threat report")'
+    '(ransomware OR malware OR phishing OR botnet) (report OR advisory OR analysis)'
     "||"
-    '("phishing" OR "infostealer") ("C2" OR "SHA256")'
+    '(CVE OR vulnerability OR "zero-day" OR exploit) (advisory OR patch OR analysis)'
+    "||"
+    '("zero trust" OR "least privilege" OR "defense in depth") cybersecurity'
+    "||"
+    '(DDoS OR SQLi OR XSS OR cryptojacking OR "supply chain attack") cybersecurity'
+    "||"
+    '(EDR OR XDR OR SOAR OR WAF OR IDS OR IPS OR ZTNA) security operations'
+    "||"
+    '("incident response" OR "digital forensics" OR "threat hunting") cybersecurity'
+    "||"
+    '("data breach" OR "data leak" OR "credential theft") (security OR cyber)'
+    "||"
+    '(APT OR "advanced persistent threat" OR TTP) (MITRE OR campaign OR report)'
+    "||"
+    'site:reddit.com (cybersecurity OR infosec OR malware OR ransomware)'
+    "||"
+    'site:x.com (cybersecurity OR infosec OR CVE OR ransomware)'
+    "||"
+    '("business continuity" OR encryption OR PKI OR TLS OR MFA) cybersecurity'
+    "||"
+    'site:t.me (cybersecurity OR "threat intelligence" OR ransomware OR CVE)'
+    "||"
+    '(site:facebook.com OR site:instagram.com) (cybersecurity OR malware OR ransomware OR CVE)'
+    "||"
+    '(confidentiality OR integrity OR availability) (cybersecurity OR "information security")'
+    "||"
+    '(firewall OR WAF OR encryption OR hashing OR PKI OR TLS OR VPN OR MFA) cybersecurity'
 )
 log = structlog.get_logger(__name__)
 

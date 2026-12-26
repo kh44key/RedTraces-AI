@@ -11,7 +11,11 @@ export type Signal = {
   topic: string;
   indicators: string[];
   technique?: string;
+  attackCandidates?: { technique_id: string; evidence_excerpt: string; status: string }[];
   forwardedFrom?: string;
+  publishedAt?: string;
+  receivedAt?: string;
+  observableTypes?: Record<string, string>;
 };
 export type Indicator = {
   id: string;
@@ -56,14 +60,33 @@ export type DataSet = {
     reasons: Record<string, number>;
     detectors: Record<string, number>;
     languages: Record<string, number>;
+    relevance_model?: {
+      v4?: { available:boolean; model:string; test_accuracy:number; test_relevant_recall:number; test_rows:number };
+      review?: { available: boolean; model: string };
+      social?: { available: boolean; model: string; evaluation_domain: string; test_rows: number;
+        test_accuracy: number; test_relevant_recall: number };
+      enabled: boolean;
+      available: boolean;
+      model: string;
+      scope: string;
+      auto_filter: boolean;
+      evaluation_domain: string;
+      test_accuracy: number;
+      test_relevant_precision: number;
+      test_relevant_recall: number;
+      test_macro_f1: number;
+      test_rows: number;
+    };
   };
   errors: string[];
   loaded: boolean;
 };
 export const platformColors: Record<string, string> = {
   Telegram: "#8fe5bd",
+  Reddit: "#ff805d",
   "Dark web": "#ffc978",
-  Discovery: "#79cfff",
+  "Dark forums": "#f2a967",
+  "Auto-discovery": "#79cfff",
   X: "#b6a4f4",
   Facebook: "#ff9eb3",
   Instagram: "#d9e89b",
@@ -297,6 +320,7 @@ export function filterPeriod<T extends { date: string }>(
   days: number,
   now = Date.now(),
 ): T[] {
+  if (days === 0) return rows;
   return rows.filter((r) => {
     const t = Date.parse(r.date);
     return Number.isFinite(t) && t >= now - days * 86400000 && t <= now;
@@ -339,7 +363,7 @@ export function observableBundle(rows: Indicator[], demo: boolean) {
           value: r.value,
         },
       ];
-    if (r.type.toLowerCase() === "domain")
+    if (["domain","domains"].includes(r.type.toLowerCase()))
       return [
         {
           type: "domain-name",
@@ -348,7 +372,7 @@ export function observableBundle(rows: Indicator[], demo: boolean) {
           value: r.value,
         },
       ];
-    if (r.type.toLowerCase() === "url")
+    if (["url","urls"].includes(r.type.toLowerCase()))
       return [
         { type: "url", spec_version: "2.1", id: `url--${id}`, value: r.value },
       ];

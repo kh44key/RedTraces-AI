@@ -8,6 +8,12 @@ from common.ioc import enrich_metadata, extract_iocs
 
 
 class IOCExtractionTest(unittest.TestCase):
+    def test_metadata_separates_vulnerabilities_and_masks_email(self):
+        row=enrich_metadata({},"Notice to someone@sample[.]org about cve-2024-12345")
+        self.assertEqual(row["references"]["cves"],["CVE-2024-12345"])
+        self.assertEqual(row["references"]["redacted_emails"],["[redacted]@sample.org"])
+        self.assertNotIn("cves", row["iocs"])
+
     def test_extracts_hashes_urls_ips_and_domains(self) -> None:
         sha256 = "a" * 64
         sha1 = "b" * 40

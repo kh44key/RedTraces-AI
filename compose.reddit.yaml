@@ -1,0 +1,22 @@
+# Optional, finite read-only Reddit API poll. No API ports or other social credentials.
+services:
+  reddit:
+    image: redtraces-ai-redtraces-api:latest
+    pull_policy: never
+    read_only: true
+    tmpfs: ['/tmp:size=16m,noexec,nosuid']
+    restart: "no"
+    environment:
+      PYTHONPATH: /opt/reddit:/app
+      DATABASE_URL: postgresql+asyncpg://redtraces:${REDTRACES_DB_PASSWORD:?Set REDTRACES_DB_PASSWORD in .env}@redtraces-postgres:5432/redtracesai
+      REDIS_URL: redis://redtraces-redis:6379/0
+      REDDIT_CLIENT_ID: ${REDDIT_CLIENT_ID:-}
+      REDDIT_CLIENT_SECRET: ${REDDIT_CLIENT_SECRET:-}
+      REDDIT_USER_AGENT: ${REDDIT_USER_AGENT:-}
+      REDDIT_SUBREDDITS: ${REDDIT_SUBREDDITS:-netsec,cybersecurity,blackhat}
+      CTI_KEYWORDS: ${CTI_KEYWORDS:-}
+    volumes:
+      - ./outputs/reddit-runtime:/opt/reddit:ro
+      - ./scripts/reddit_once.py:/app/reddit_once.py:ro
+      - ./redtraces-core/collectors/reddit_collector.py:/app/collectors/reddit_collector.py:ro
+    command: ["python", "-B", "/app/reddit_once.py"]

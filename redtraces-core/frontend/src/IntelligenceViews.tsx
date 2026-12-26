@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Activity, AlertTriangle, CheckCircle2, ClipboardCheck, Download,
-  FileText, GitBranch, Network, Radar, ShieldCheck, Target,
+  FileText, GitBranch, Network, Radar, ShieldAlert, ShieldCheck, Target,
 } from "lucide-react";
 import {
   DEMO_ATTACK_TECHNIQUES, DEMO_CAMPAIGN_EDGES, DEMO_CAMPAIGN_NODES,
@@ -9,7 +10,197 @@ import {
   type PendingRule,
 } from "./advancedDemoData";
 
-export type IntelligenceView = "confidence" | "attack" | "campaigns" | "review" | "report";
+export type IntelligenceView = "confidence" | "attack" | "campaigns" | "review" | "report" | "falseflag";
+
+const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const FALSE_FLAG_SIGNALS = [
+  ["account_provenance", "Account provenance and age"],
+  ["temporal_pattern", "Temporal / posting pattern"],
+  ["language_pattern", "Language / locale consistency"],
+  ["network_overlap", "Infrastructure / network overlap"],
+  ["style_consistency", "Communication-style consistency"],
+  ["claim_evidence", "Claim-to-evidence consistency"],
+  ["cross_platform", "Cross-platform consistency"],
+  ["source_reputation", "Source history / reputation"],
+] as const;
+
+type FalseFlagObservation = {
+  signal_id: string;
+  direction: "unknown" | "supports_deception" | "supports_consistency" | "inconclusive";
+  evidence_strength: number;
+  source_reliability: number;
+  independent_sources: number;
+  evidence_refs: string[];
+  note: string;
+};
+
+type FalseFlagResult = {
+  score_percent: number;
+  coverage_percent: number;
+  disposition: string;
+  proposal_dampened_ttp_score: number | null;
+  components: Array<{signal_id:string;label:string;direction:string;contribution:number;spoofability:number;weight:number;evidence_refs:string[];note:string}>;
+  limitations: string[];
+};
+
+type FalseFlagCase = {
+  id: string;
+  title: string;
+  incident_period: string;
+  case_type: string;
+  status: string;
+  claimed_or_implied_actor: string;
+  public_assessment: string;
+  summary: string;
+  evidence_dimensions: string[];
+  caveat: string;
+  sources: Array<{title:string;url:string;source_type:string;supports:string}>;
+};
+
+type AttackProfile = { attack_id:string; name:string; associated_names:string[]; techniques:string[]; technique_count:number; source_url:string };
+type ClaimConsistencyResult = {
+  claimed_profile:{attack_id:string;name:string;source_url:string;profile_technique_count:number;matched_techniques:string[];matched_count:number;observed_coverage_percent:number;weighted_observed_overlap_percent:number};
+  other_profile_overlaps:Array<{attack_id:string;name:string;source_url:string;matched_count:number;weighted_observed_overlap_percent:number}>;
+  observed_technique_count:number; disposition:string; interpretation:string; limitations:string[];
+  catalog_source:string; catalog_retrieved_at_utc:string; evidence_refs:string[];
+};
+
+function ClaimConsistencyTool() {
+  const [claimedId, setClaimedId] = useState("");
+  const [techniqueText, setTechniqueText] = useState("");
+  const [evidenceRefs, setEvidenceRefs] = useState("");
+  const profiles = useQuery({
+    queryKey:["false-flag-attack-profiles"],
+    queryFn:async()=>{
+      const response=await fetch(`${API_URL}/api/intelligence/false-flag/groups`);
+      if(!response.ok) throw new Error(`ATT&CK catalog unavailable (${response.status})`);
+      return response.json() as Promise<{source:string;source_url:string;retrieved_at_utc:string;selection_rule:string;ranking_caveat:string;profiles:AttackProfile[]}>;
+    }, staleTime:60*60_000,
+  });
+  const mutation=useMutation({
+    mutationFn:async()=>{
+      const response=await fetch(`${API_URL}/api/intelligence/false-flag/claim-consistency`,{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({claimed_attack_id:claimedId,observed_techniques:techniqueText.split(/[\s,;]+/).filter(Boolean),evidence_refs:evidenceRefs.split(/\n|,/).map(item=>item.trim()).filter(Boolean)}),
+      });
+      if(!response.ok) throw new Error(`Profile comparison failed (${response.status})`);
+      return response.json() as Promise<ClaimConsistencyResult>;
+    },
+  });
+  const profile=profiles.data?.profiles.find(item=>item.attack_id===claimedId);
+  return <section className="mb-4 rounded-[20px] border border-[#edf0ee] bg-white p-4 sm:p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#a91d2c]">Novelty workflow · claim consistency</p><h2 className="mt-1 text-[14px] font-semibold">Compare a claimed APT identity with reported TTPs</h2><p className="mt-1 max-w-3xl text-[9px] leading-4 text-[#85938b]">Enter ATT&amp;CK technique IDs observed in an incident, not techniques merely inferred from a group name. RedTraces compares them with public ATT&amp;CK group associations and shows profile overlap for analyst review.</p></div><span className="rounded-lg bg-[#f3f5f4] px-2.5 py-1.5 text-[8px] font-semibold text-[#596760]">{profiles.data ? `${profiles.data.profiles.length} sourced profiles` : "Loading reference profiles"}</span></div>
+    {profiles.isError&&<p role="status" className="mt-3 rounded-lg bg-[#fff6f6] p-3 text-[9px] text-[#9e2430]">ATT&amp;CK reference profiles did not load. Sync the local catalog and start the API.</p>}
+    {profiles.data&&<p className="mt-3 rounded-lg bg-[#f8f9f8] p-3 text-[8px] leading-4 text-[#66736d]">{profiles.data.selection_rule} {profiles.data.ranking_caveat} · Updated {profiles.data.retrieved_at_utc?.slice(0,10)} · <a className="font-semibold text-[#a91d2c] underline" href={profiles.data.source_url} target="_blank" rel="noreferrer">MITRE TAXII source ↗</a></p>}
+    <form className="mt-4 grid gap-3 lg:grid-cols-2" onSubmit={event=>{event.preventDefault();mutation.mutate();}}>
+      <label className="text-[9px] font-medium text-[#65746c]">Claimed group
+        <select required value={claimedId} onChange={event=>setClaimedId(event.target.value)} className="mt-1 block w-full rounded-lg border border-[#e6e9e7] bg-white px-3 py-2.5 text-[10px]">
+          <option value="">Select the identity claimed by the source</option>{profiles.data?.profiles.map(item=><option key={item.attack_id} value={item.attack_id}>{item.name} · {item.attack_id}{item.associated_names.length?` · ${item.associated_names.slice(0,3).join(", ")}`:""}</option>)}
+        </select>
+      </label>
+      <label className="text-[9px] font-medium text-[#65746c]">Observed ATT&amp;CK techniques (IDs, comma/space separated)
+        <textarea required rows={2} value={techniqueText} onChange={event=>setTechniqueText(event.target.value)} placeholder="T1059.001, T1071.001, T1566.001" className="mt-1 block w-full resize-y rounded-lg border border-[#e6e9e7] px-3 py-2.5 font-mono text-[10px]"/>
+      </label>
+      <label className="text-[9px] font-medium text-[#65746c] lg:col-span-2">Source references supporting the observed TTP mapping
+        <textarea required rows={2} value={evidenceRefs} onChange={event=>setEvidenceRefs(event.target.value)} placeholder="One report or incident evidence reference per line" className="mt-1 block w-full resize-y rounded-lg border border-[#e6e9e7] px-3 py-2.5 text-[9px]"/>
+      </label>
+      {profile&&<p className="text-[8px] leading-4 text-[#78847e] lg:col-span-2">Selected profile lists {profile.technique_count} public technique associations. <a className="font-semibold text-[#a91d2c] underline" href={profile.source_url} target="_blank" rel="noreferrer">Review its MITRE ATT&amp;CK citations ↗</a></p>}
+      <button disabled={mutation.isPending||!claimedId||!profiles.data} className="w-fit rounded-xl bg-[#a91d2c] px-4 py-2.5 text-[9px] font-semibold text-white transition hover:bg-[#811622] disabled:opacity-50">{mutation.isPending?"Comparing profiles…":"Compare public TTP profiles"}</button>
+    </form>
+    {mutation.isError&&<p role="alert" className="mt-3 text-[9px] text-[#b42331]">{mutation.error.message}. Check the API and profile catalog.</p>}
+    {mutation.data&&<div className="mt-4 rounded-[16px] border border-[#edf0ee] bg-[#fcfcfc] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-[8px] font-semibold uppercase tracking-wider text-[#a91d2c]">Claimed profile · {mutation.data.claimed_profile.attack_id}</p><h3 className="mt-1 text-[12px] font-semibold">{mutation.data.claimed_profile.name}</h3></div><span className="rounded-lg bg-[#fff3e4] px-2.5 py-1.5 text-[8px] font-semibold text-[#875718]">{mutation.data.disposition.replace(/_/g," ")}</span></div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3"><MiniStat label="Weighted observed overlap" value={`${mutation.data.claimed_profile.weighted_observed_overlap_percent}%`} detail="TTP retrieval score · not probability"/><MiniStat label="Observed TTP coverage" value={`${mutation.data.claimed_profile.observed_coverage_percent}%`} detail={`${mutation.data.claimed_profile.matched_count}/${mutation.data.observed_technique_count} observed IDs found in profile`}/><MiniStat label="Reference profile size" value={`${mutation.data.claimed_profile.profile_technique_count}`} detail="Public linked techniques · incomplete"/></div>
+      <p className="mt-3 text-[9px] leading-5 text-[#596760]">Matched IDs: <span className="font-mono">{mutation.data.claimed_profile.matched_techniques.join(", ")||"None in this profile"}</span></p>
+      <h4 className="mt-4 text-[9px] font-semibold">Other public profiles with TTP overlap—not actor attribution</h4><div className="mt-2 flex flex-wrap gap-2">{mutation.data.other_profile_overlaps.map(item=><a key={item.attack_id} href={item.source_url} target="_blank" rel="noreferrer" className="rounded-lg border border-[#e8ece9] bg-white px-2.5 py-2 text-[8px] hover:border-[#cf9299]"><b>{item.name}</b> · {item.attack_id} · {item.matched_count} overlap / {item.weighted_observed_overlap_percent}% weighted ↗</a>)}</div>
+      <p className="mt-3 rounded-lg bg-[#fff6f6] p-3 text-[8px] leading-4 text-[#674e52]">{mutation.data.interpretation}</p>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-[8px] leading-4 text-[#77847d]">{mutation.data.limitations.map(item=><li key={item}>{item}</li>)}</ul>
+    </div>}
+  </section>;
+}
+
+function PublicFalseFlagCasebook() {
+  const cases = useQuery({
+    queryKey: ["false-flag-casebook"],
+    queryFn: async () => {
+      const response = await fetch(`${API_URL}/api/intelligence/false-flag/cases`);
+      if (!response.ok) throw new Error(`Casebook unavailable (${response.status})`);
+      return response.json() as Promise<{dataset_name:string;dataset_version:string;curation_note:string;items:FalseFlagCase[]}>;
+    },
+    staleTime: 5 * 60_000,
+  });
+  return <section className="mb-4 rounded-[20px] border border-[#edf0ee] bg-white p-4 sm:p-5">
+    <div className="flex flex-wrap items-end justify-between gap-2"><div><p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#a91d2c]">Research casebook · source-linked</p><h2 className="mt-1 text-[15px] font-semibold">Public APT deception cases</h2><p className="mt-1 text-[9px] text-[#85938b]">Curated public reporting, with claims, assessments, and caveats kept distinct.</p></div><span className="rounded-lg bg-[#fff3f4] px-2.5 py-1.5 text-[8px] font-semibold text-[#9e2430]">{cases.data ? `${cases.data.items.length} reviewed cases · v${cases.data.dataset_version}` : "Loading sourced cases"}</span></div>
+    {cases.isError && <p role="status" className="mt-3 rounded-lg bg-[#fff6f6] p-3 text-[9px] text-[#9e2430]">Could not load the local casebook. Start the RedTraces API to view its source records.</p>}
+    <div className="mt-4 grid gap-3 xl:grid-cols-2">{cases.data?.items.map(item=><article key={item.id} className="rounded-[16px] border border-[#edf0ee] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-[12px] font-semibold">{item.title}</h3><p className="mt-1 text-[8px] text-[#87958d]">{item.incident_period} · {item.case_type}</p></div><span className="max-w-[230px] rounded-md bg-[#fff4e6] px-2 py-1 text-[8px] leading-3 text-[#875718]">{item.status}</span></div>
+      <p className="mt-3 text-[9px] leading-5 text-[#596760]">{item.summary}</p>
+      <div className="mt-3 rounded-xl bg-[#f8f9f8] p-3 text-[8px] leading-4"><p><b>Public assessment:</b> {item.public_assessment}</p><p className="mt-1 text-[#777f7b]"><b>Claim:</b> {item.claimed_or_implied_actor}</p></div>
+      <div className="mt-3 flex flex-wrap gap-1">{item.evidence_dimensions.map(d=><span key={d} className="rounded-md bg-[#f1f4f2] px-2 py-1 text-[7px] text-[#65746c]">{d}</span>)}</div>
+      <p className="mt-3 border-l-2 border-[#dfb6bb] pl-2 text-[8px] leading-4 text-[#75666a]"><b>Caveat:</b> {item.caveat}</p>
+      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-[#edf0ee] pt-3">{item.sources.map(source=><a key={source.url} href={source.url} target="_blank" rel="noreferrer" title={source.supports} className="text-[8px] font-semibold text-[#a91d2c] underline decoration-[#e7c7ca] underline-offset-2">{source.title} ↗</a>)}</div>
+    </article>)}</div>
+    {cases.data && <p className="mt-3 text-[8px] leading-4 text-[#87918b]">{cases.data.curation_note} These are examples for analyst learning—not a balanced ML benchmark, and not sufficient to claim detection accuracy.</p>}
+  </section>;
+}
+
+function FalseFlagReview() {
+  const [observations, setObservations] = useState<FalseFlagObservation[]>(FALSE_FLAG_SIGNALS.map(([signal_id]) => ({
+    signal_id, direction: "unknown", evidence_strength: 0, source_reliability: 0,
+    independent_sources: 0, evidence_refs: [], note: "",
+  })));
+  const [ttpScore, setTtpScore] = useState("");
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch(`${API_URL}/api/intelligence/false-flag/assess`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ observations, ttp_match_score: ttpScore === "" ? null : Number(ttpScore) / 100 }),
+      });
+      if (!response.ok) throw new Error(`Assessment failed (${response.status})`);
+      return response.json() as Promise<FalseFlagResult>;
+    },
+  });
+  const update = (id: string, patch: Partial<FalseFlagObservation>) =>
+    setObservations(current => current.map(item => item.signal_id === id ? { ...item, ...patch } : item));
+
+  return <main className="px-1 pb-3 pt-6 sm:px-2">
+    <Header eyebrow="Research novelty · evidence-led review" title="False-flag hypothesis assessment" description="Review the eight proposal signals as competing evidence. The score is a transparent triage index—not an actor attribution or probability."/>
+    <PublicFalseFlagCasebook/>
+    <ClaimConsistencyTool/>
+    <section className="mb-4 rounded-[18px] border border-[#f1d8db] bg-[#fffafa] p-4 text-[10px] leading-5 text-[#5f4c4f]">
+      <b className="flex items-center gap-2 text-[#9e2430]"><ShieldAlert size={15}/> Important scope</b>
+      This assesses whether available evidence warrants reviewing a deception / false-flag hypothesis. It cannot establish who operated an account or campaign. Do not enter personal identifiers; cite public evidence IDs or URLs only.
+    </section>
+    <section className="mb-4 rounded-[20px] border border-[#edf0ee] bg-white p-4 sm:p-5">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div><h2 className="text-[13px] font-semibold">Analyst observations</h2><p className="mt-1 text-[9px] text-[#85938b]">Unknown is the default. Only mark a signal after reviewing its cited evidence.</p></div>
+        <label className="text-[9px] font-medium text-[#65746c]">Baseline TTP match (optional, 0–100)<input type="number" min="0" max="100" value={ttpScore} onChange={event=>setTtpScore(event.target.value)} placeholder="Leave blank if not assessed" className="mt-1 block w-full rounded-lg border border-[#e6e9e7] px-3 py-2 text-[10px] sm:w-52"/></label>
+      </div>
+      <div className="mt-4 space-y-3">
+        {FALSE_FLAG_SIGNALS.map(([id,label], index) => {
+          const item = observations[index];
+          return <article key={id} className="rounded-[15px] border border-[#edf0ee] p-3 sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 className="text-[10px] font-semibold">{label}</h3><select aria-label={`${label} evidence direction`} value={item.direction} onChange={event=>update(id,{direction:event.target.value as FalseFlagObservation["direction"]})} className="rounded-lg border border-[#e6e9e7] bg-white px-2 py-2 text-[9px]"><option value="unknown">Unknown / not reviewed</option><option value="supports_deception">Supports deception hypothesis</option><option value="supports_consistency">Supports consistency / alternative explanation</option><option value="inconclusive">Reviewed, inconclusive</option></select></div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <label className="text-[8px] text-[#7d8983]">Evidence strength: {item.evidence_strength.toFixed(1)}<input type="range" min="0" max="1" step="0.1" value={item.evidence_strength} onChange={event=>update(id,{evidence_strength:Number(event.target.value)})} className="mt-1 block w-full accent-[#b42331]"/></label>
+              <label className="text-[8px] text-[#7d8983]">Source reliability: {item.source_reliability.toFixed(1)}<input type="range" min="0" max="1" step="0.1" value={item.source_reliability} onChange={event=>update(id,{source_reliability:Number(event.target.value)})} className="mt-1 block w-full accent-[#b42331]"/></label>
+              <label className="text-[8px] text-[#7d8983]">Independent sources<input type="number" min="0" max="100" value={item.independent_sources} onChange={event=>update(id,{independent_sources:Number(event.target.value)})} className="mt-1 block w-full rounded-lg border border-[#e6e9e7] px-2 py-1.5 text-[9px]"/></label>
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2"><input value={item.evidence_refs.join(", ")} onChange={event=>update(id,{evidence_refs:event.target.value.split(",").map(ref=>ref.trim()).filter(Boolean).slice(0,10)})} placeholder="Evidence reference(s), e.g. report ID or public URL" className="rounded-lg border border-[#e6e9e7] px-2.5 py-2 text-[9px]"/><input value={item.note} onChange={event=>update(id,{note:event.target.value.slice(0,500)})} placeholder="Short observation / alternative explanation" className="rounded-lg border border-[#e6e9e7] px-2.5 py-2 text-[9px]"/></div>
+          </article>;
+        })}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3"><button onClick={()=>mutation.mutate()} disabled={mutation.isPending} className="rounded-xl bg-[#a91d2c] px-4 py-2.5 text-[9px] font-semibold text-white transition hover:bg-[#811622] disabled:opacity-50">{mutation.isPending ? "Assessing…" : "Assess cited evidence"}</button><span className="text-[8px] text-[#87958d]">Calculations run locally in the RedTraces API; nothing is saved.</span></div>
+      {mutation.isError && <p role="alert" className="mt-3 text-[9px] text-[#b42331]">{mutation.error.message}. Check that the RedTraces API is running.</p>}
+    </section>
+    {mutation.data && <section className="rounded-[20px] border border-[#edf0ee] bg-white p-4 sm:p-5">
+      <div className="grid gap-3 sm:grid-cols-3"><MiniStat label="False-flag hypothesis index" value={`${mutation.data.score_percent}%`} detail="Heuristic evidence index; not probability"/><MiniStat label="Evidence coverage" value={`${mutation.data.coverage_percent}%`} detail="Weighted share of reviewed dimensions"/><MiniStat label="Review disposition" value={mutation.data.disposition.replace(/_/g," ")} detail="Analyst triage only"/></div>
+      {ttpScore !== "" && <p className="mt-3 rounded-xl bg-[#fff6f6] p-3 text-[9px] leading-5 text-[#624b4e]">Proposal formula output: <b>{mutation.data.proposal_dampened_ttp_score === null ? "not calculated" : `${(mutation.data.proposal_dampened_ttp_score * 100).toFixed(1)}%`}</b>. It is withheld below 50% evidence coverage and is not a calibrated attribution probability.</p>}
+      <h3 className="mb-2 mt-5 text-[11px] font-semibold">Signal-by-signal explanation</h3><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-[9px]"><thead className="text-[#87958d]"><tr><th className="border-b p-2">Signal</th><th className="border-b p-2">Finding</th><th className="border-b p-2">Weighted effect</th><th className="border-b p-2">Evidence refs</th></tr></thead><tbody>{mutation.data.components.map(row=><tr key={row.signal_id}><td className="border-b p-2 font-medium">{row.label}</td><td className="border-b p-2">{row.direction.replace(/_/g," ")}</td><td className="border-b p-2 font-mono">{row.contribution > 0 ? "+" : ""}{(row.contribution*100).toFixed(2)} pts <span className="text-[#98a19d]">· spoofability {row.spoofability}</span></td><td className="border-b p-2">{row.evidence_refs.join(", ") || "—"}</td></tr>)}</tbody></table></div>
+      <ul className="mt-4 list-disc space-y-1 pl-5 text-[8px] leading-4 text-[#77847d]">{mutation.data.limitations.map(limit=><li key={limit}>{limit}</li>)}</ul>
+    </section>}
+  </main>;
+}
 
 function downloadText(filename: string, content: string, type = "text/plain") {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -68,7 +259,7 @@ function WeeklyReport() {
 }
 
 export function IntelligenceWorkspace({ view }: { view: IntelligenceView }) {
-  const component = useMemo(() => ({ confidence: <ConfidenceFeed/>, attack: <AttackHeatmap/>, campaigns: <CampaignGraph/>, review: <ReviewQueue/>, report: <DownloadableWeeklyReport/> })[view], [view]);
+  const component = useMemo(() => ({ confidence: <ConfidenceFeed/>, attack: <AttackHeatmap/>, campaigns: <CampaignGraph/>, review: <ReviewQueue/>, report: <DownloadableWeeklyReport/>, falseflag: <FalseFlagReview/> })[view], [view]);
   return component;
 }
 

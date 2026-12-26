@@ -1,0 +1,71 @@
+{
+  "dataset_name": "RedTraces Public APT Deception Casebook",
+  "dataset_version": "0.1.0",
+  "curation_note": "Small, hand-curated research seed set from public reporting. Case summaries are evidence references, not model labels or ground truth for automatic attribution.",
+  "items": [
+    {
+      "id": "olympic-destroyer-2018",
+      "title": "Olympic Destroyer",
+      "incident_period": "2018-02",
+      "case_type": "malware-artifact deception",
+      "status": "documented deception indicators; later government attribution",
+      "claimed_or_implied_actor": "Early technical artifacts appeared to implicate Lazarus / North Korean operators",
+      "public_assessment": "The UK publicly attributed the Winter Olympics operation to GRU Unit 74455 (Sandworm). It also stated that the unit tried to disguise itself as North Korean and Chinese hackers.",
+      "summary": "The destructive malware used against the PyeongChang Winter Olympics contained artifacts that analysts interpreted as misleading. Kaspersky reported that a Lazarus-like Rich-header fingerprint was forged; Cisco Talos described unused exploit-related code structures that could mislead analysts, while noting alternative explanations were possible.",
+      "evidence_dimensions": ["artifact spoofability", "cross-source corroboration", "infrastructure and tradecraft context"],
+      "caveat": "A specific artifact being forged is not proof that every early attribution clue was planted. The operation-level actor assessment comes from the UK government, while vendor reports document technical indicators and uncertainty.",
+      "sources": [
+        {"title": "UK Government: Russian cyber attacks against Olympic and Paralympic Games", "url": "https://www.gov.uk/government/news/uk-exposes-series-of-russian-cyber-attacks-against-olympic-and-paralympic-games", "source_type": "government", "supports": "GRU attribution and attempted disguise as North Korean and Chinese hackers"},
+        {"title": "Kaspersky Security Bulletin 2018", "url": "https://media.kasperskycontenthub.com/wp-content/uploads/sites/100/2020/05/15133747/Kaspersky-Security-Bulletin-2018.pdf", "source_type": "vendor research", "supports": "analysis that a Lazarus-like fingerprint was forged"},
+        {"title": "Cisco Talos: Who wasn't responsible for Olympic Destroyer", "url": "https://www.virusbulletin.com/virusbulletin/2018/10/vb2018-paper-who-wasnt-responsible-olympic-destroyer/", "source_type": "vendor research", "supports": "unused code artifacts and explicit attribution uncertainty"}
+      ]
+    },
+    {
+      "id": "guccifer-2-0-2016",
+      "title": "Guccifer 2.0 / DCLeaks",
+      "incident_period": "2016-06 to 2016-10",
+      "case_type": "false online persona and staged leak attribution",
+      "status": "described in a US grand-jury indictment; allegations should be cited as allegations",
+      "claimed_or_implied_actor": "A self-described lone Romanian hacker / American hacktivists",
+      "public_assessment": "The US Department of Justice alleged that GRU officers created the fictitious Guccifer 2.0 persona after public attribution, and used a Moscow-based server to search for English phrases later used in the persona's first post.",
+      "summary": "The indictment says stolen DNC/DCCC material was released through DCLeaks and Guccifer 2.0. It describes fabricated online identities and a false lone-Romanian claim intended to undermine allegations of Russian involvement.",
+      "evidence_dimensions": ["claim-to-evidence consistency", "account provenance", "temporal sequence", "cross-platform release behavior"],
+      "caveat": "This is a legal charging document and its factual statements are allegations. The release specifically states defendants are presumed innocent unless proven guilty. Do not infer the identity of present-day accounts from superficial similarity.",
+      "sources": [
+        {"title": "US DOJ: Grand Jury Indicts 12 Russian Intelligence Officers", "url": "https://www.justice.gov/archives/opa/pr/grand-jury-indicts-12-russian-intelligence-officers-hacking-offenses-related-2016-election", "source_type": "government / indictment announcement", "supports": "persona creation, staged releases, false identity claims, and described investigative evidence"},
+        {"title": "Mueller Report (US Department of Justice)", "url": "https://www.justice.gov/archives/sco/file/1373816/dl?inline=&mobile-app=true&theme=false", "source_type": "government report", "supports": "public record describing the Guccifer 2.0 release operation"}
+      ]
+    },
+    {
+      "id": "tv5monde-cybercaliphate-2015",
+      "title": "TV5Monde / CyberCaliphate claim",
+      "incident_period": "2015-04",
+      "case_type": "false-claim persona associated with an intrusion",
+      "status": "later French attribution to GRU Unit 26165; initial claim and attribution chronology retained",
+      "claimed_or_implied_actor": "CyberCaliphate, presenting itself as ISIS-aligned",
+      "public_assessment": "The UK Government's 2025 profile says France attributed the TV5 Monde sabotage to GRU Unit 26165 in 2025. Contemporary French reporting documented the CyberCaliphate claim and early investigative uncertainty.",
+      "summary": "TV5Monde's social accounts and services were disrupted while messages claimed an ISIS connection. The later official attribution differs from the public persona's claim, making this useful for studying claim-versus-evidence and chronology rather than treating a claim of responsibility as proof.",
+      "evidence_dimensions": ["claim-to-evidence consistency", "cross-platform behavior", "temporal sequence", "source provenance"],
+      "caveat": "Do not collapse the initial claim, early press reporting, and later official attribution into one certainty level. The UK profile reports France's 2025 attribution; the 2015 ANSSI document describes incident response, not attribution.",
+      "sources": [
+        {"title": "UK Government: Profile of GRU cyber and hybrid threat operations", "url": "https://www.gov.uk/government/publications/profile-gru-cyber-and-hybrid-threat-operations/profile-gru-cyber-and-hybrid-threat-operations", "source_type": "government", "supports": "states France attributed TV5 Monde to Unit 26165 in 2025"},
+        {"title": "ANSSI: 2015 annual activity report (TV5 Monde incident response)", "url": "https://cyber.gouv.fr/sites/default/files/2022-08/rapport_annuel_2015_anssi%5B1%5D.pdf", "source_type": "government incident report", "supports": "incident chronology, social-media claim context, and preservation of evidence"}
+      ]
+    },
+    {
+      "id": "ukraine-hacktivist-fronts-2022-2024",
+      "title": "Pro-Russian hacktivist fronts and APT44 data releases",
+      "incident_period": "2022 onward",
+      "case_type": "suspected front / coordination hypothesis",
+      "status": "Mandiant assessment at moderate confidence; not a confirmed false-flag case",
+      "claimed_or_implied_actor": "Self-proclaimed hacktivist groups including XakNet Team, Infoccentr, and CyberArmyofRussia_Reborn",
+      "public_assessment": "Mandiant assessed with moderate confidence that some channel moderators were fronts for or coordinated with GRU-sponsored APT44, citing timing of victim intrusions and leaks, tooling links, and indicators of inauthentic moderator activity.",
+      "summary": "This case is especially relevant to social-source CTI: public Telegram personas claimed hacktivist identities while researchers correlated their releases with separate intrusion evidence. The source itself uses qualified language and distinguishes suspected links from proof.",
+      "evidence_dimensions": ["temporal correlation", "cross-platform/source correlation", "claim-to-evidence consistency", "source reputation"],
+      "caveat": "Coordination or a suspected front is not automatically a false-flag operation. Preserve Mandiant's stated confidence and avoid turning timing correlation into proof of control.",
+      "sources": [
+        {"title": "Google Cloud / Mandiant: Hacktivists Collaborate with GRU-sponsored Threat Actors", "url": "https://cloud.google.com/blog/topics/threat-intelligence/gru-rise-telegram-minions", "source_type": "vendor threat research", "supports": "moderate-confidence assessment, Telegram source context, and stated evidence basis"}
+      ]
+    }
+  ]
+}

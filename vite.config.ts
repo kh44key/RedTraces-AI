@@ -1,12 +1,15 @@
 import vinext from "vinext";
 import { defineConfig } from "vite";
-import hostingConfig from "./.openai/hosting.json";
-import { sites } from "./build/sites-vite-plugin";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
 
-const { d1, r2 } = hostingConfig;
+const hostingFile = resolve(".openai/hosting.json");
+const sitesPlugin = ["ts", "js", "mjs"].map(ext=>resolve("build/sites-vite-plugin."+ext)).find(f=>existsSync(f));
+const { d1, r2 } = existsSync(hostingFile) ? JSON.parse(readFileSync(hostingFile,"utf8")) : {};
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
@@ -34,6 +37,9 @@ const localBindingConfig = {
 };
 
 export default defineConfig(async () => {
+  // Local checkouts use the same Node-only plugin as docker/vite.config.ts.
+  if (!existsSync(hostingFile) || !sitesPlugin) return { plugins: [vinext()] };
+  const { sites } = await import(pathToFileURL(sitesPlugin).href);
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
   process.env.WRANGLER_WRITE_LOGS ??= "false";

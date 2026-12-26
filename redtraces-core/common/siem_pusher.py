@@ -16,7 +16,7 @@ from urllib.parse import quote
 import requests
 import yaml
 
-from common.stix_store import DEFAULT_DATABASE_PATH
+DEFAULT_DATABASE_PATH = Path("/output/stix_store.sqlite3")
 
 
 log = logging.getLogger(__name__)
@@ -232,10 +232,13 @@ def _request(
         endpoint,
         headers={**_headers(config), **kwargs.pop("headers", {})},
         auth=_auth(config),
+        allow_redirects=False,
         timeout=config.timeout_seconds,
         verify=config.verify_ssl,
         **kwargs,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Refusing a redirect from the configured SIEM")
     response.raise_for_status()
     return response
 

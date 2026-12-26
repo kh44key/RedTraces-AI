@@ -18,10 +18,13 @@ still classify — the crawler simply reports offline, mirroring the X collector
 
 import json
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
 from itertools import islice
+from urllib.request import Request as UrlRequest, urlopen
 
 import mysql.connector
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -30,7 +33,7 @@ from fastapi.responses import HTMLResponse
 from mysql.connector import pooling
 from pydantic import BaseModel
 
-from pkcert_config import mysql_config, load_private_settings
+from pkcert_config import get_secret, mysql_config, load_private_settings
 from threat_indicators import analyze_text, PAKISTAN_ENTITY_INDICATORS
 from collector_ui import dashboard_html
 
@@ -49,6 +52,7 @@ _settings = load_private_settings()
 IG_USER = _settings.get("PKCERT_IG_USER", "").strip() or None
 IG_PASS = _settings.get("PKCERT_IG_PASS", "").strip() or None
 IG_SESSIONFILE = _settings.get("PKCERT_IG_SESSIONFILE", "").strip() or None
+SERPER_API_KEY = get_secret("SERPER_API_KEY")
 
 # Usernames or #hashtags seeded on first run; operator adds real ones later.
 SEED_TARGETS = []
@@ -191,6 +195,59 @@ def handle_post(post_id, author_id, author_username, text, created_at):
 _crawler_state = {"status": "offline", "note": "Live collection disabled; local API ready."}
 
 
+def search_instagram_via_serper(target: str, limit: int = 10) -> int:
+    """Collect publicly indexed Instagram posts with original URLs retained."""
+    if not SERPER_API_KEY:
+        return 0
+    topic = "Pakistan NADRA data breach cybersecurity data leak"
+    if target and target != "public-instagram-index":
+        topic = f'"{target.lstrip("@#")}" {topic}'
+    payload = json.dumps(
+        {"q": f"site:instagram.com/p {topic}", "num": limit}
+    ).encode()
+    request = UrlRequest(
+        "https://google.serper.dev/search",
+        data=payload,
+        headers={
+            "X-API-KEY": SERPER_API_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[Serper Instagram fallback] Request failed: {exc}")
+        return 0
+
+    inserted = 0
+    for result in body.get("organic", []):
+        link = str(result.get("link") or "").strip()
+        match = re.match(
+            r"https?://(?:www\.)?instagram\.com/p/([^/?#]+)",
+            link,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        title = str(result.get("title") or "").strip()
+        snippet = str(result.get("snippet") or "").strip()
+        text = " — ".join(part for part in (title, snippet) if part)
+        if not text or not analyze_text(text)[0]:
+            continue
+        handle_post(
+            post_id=f"serper_{sha256(link.encode()).hexdigest()[:32]}",
+            author_id="serper-public-index",
+            author_username="public-instagram-index",
+            text=f"{text}\nSource: {link}",
+            created_at=result.get("date") or datetime.now(timezone.utc),
+        )
+        inserted += 1
+    print(f"[Serper Instagram fallback] Accepted {inserted} verified post(s).")
+    return inserted
+
+
 def get_monitored_targets():
     try:
         conn = get_db_connection()
@@ -228,67 +285,110 @@ def _try_login(loader, instaloader):
 
 def run_crawler_poll():
     import time
+    from pathlib import Path
+
+    retry_file = Path("/data/instagram-retry-at")
+    try:
+        retry_at = max(float(os.getenv("IG_INITIAL_RETRY_AT", "0")),
+                       float(retry_file.read_text()) if retry_file.exists() else 0)
+    except (OSError,ValueError):
+        retry_at = time.time() + 900
+    if retry_at > time.time():
+        when = datetime.fromtimestamp(retry_at, timezone.utc).isoformat()
+        _crawler_state.update(status="cooling",note=f"HTTP 429. Next local check after {when}.")
+        time.sleep(max(0,retry_at - time.time()))
 
     try:
         import instaloader
-    except Exception:
-        _crawler_state.update(
-            status="offline",
-            note="instaloader not installed. Run: pip install instaloader",
+        loader = instaloader.Instaloader(
+            quiet=True,
+            max_connection_attempts=1,
+            download_pictures=False,
+            download_videos=False,
+            download_video_thumbnails=False,
+            download_comments=False,
+            save_metadata=False,
+            compress_json=False,
         )
-        print(
-            "[IG] instaloader missing — API stays up, crawler idle."
-            " Install with: pip install instaloader"
-        )
-        while True:
-            time.sleep(POLL_INTERVAL_SECONDS)
-
-    loader = instaloader.Instaloader(
-        quiet=True,
-        download_pictures=False,
-        download_videos=False,
-        download_video_thumbnails=False,
-        download_comments=False,
-        save_metadata=False,
-        compress_json=False,
+        login_note = _try_login(loader, instaloader)
+        direct_available = True
+    except Exception as exc:
+        instaloader = None
+        loader = None
+        direct_available = False
+        login_note = f"Direct crawler unavailable ({exc})."
+    _crawler_state.update(
+        status="online" if direct_available or SERPER_API_KEY else "offline",
+        note=(
+            f"{login_note} Public-index fallback ready."
+            if SERPER_API_KEY
+            else login_note
+        ),
     )
-    login_note = _try_login(loader, instaloader)
-    _crawler_state.update(status="online", note=login_note)
     print(f"[IG] instaloader monitor active — {login_note}")
 
+    cooldown = 900
     while True:
-        targets = get_monitored_targets()
+        sleep_seconds = POLL_INTERVAL_SECONDS
+        targets = sorted(
+            get_monitored_targets(),
+            key=lambda target: target != "public-instagram-index",
+        )
         if not targets:
             _crawler_state["note"] = "No profiles/hashtags added yet."
         for target in targets:
-            try:
-                if target.startswith("#"):
-                    tag = target.lstrip("#")
-                    posts = instaloader.Hashtag.from_name(
-                        loader.context, tag
-                    ).get_posts()
-                    author = f"#{tag}"
-                else:
-                    profile = instaloader.Profile.from_username(
-                        loader.context, target.lstrip("@")
-                    )
-                    posts = profile.get_posts()
-                    author = target.lstrip("@")
+            if target == "public-instagram-index":
+                if SERPER_API_KEY:
+                    search_instagram_via_serper(target, limit=10)
+                continue
+            fetched = 0
+            if direct_available:
+                try:
+                    if target.startswith("#"):
+                        tag = target.lstrip("#")
+                        posts = instaloader.Hashtag.from_name(
+                            loader.context, tag
+                        ).get_posts()
+                        author = f"#{tag}"
+                    else:
+                        profile = instaloader.Profile.from_username(
+                            loader.context, target.lstrip("@")
+                        )
+                        posts = profile.get_posts()
+                        author = target.lstrip("@")
 
-                for post in islice(posts, POSTS_PER_TARGET):
-                    caption = post.caption or ""
-                    if not caption:
-                        continue
-                    handle_post(
-                        post_id=post.shortcode,
-                        author_id=getattr(post, "owner_username", author),
-                        author_username=getattr(post, "owner_username", author),
-                        text=caption,
-                        created_at=getattr(post, "date_utc", None),
-                    )
-            except Exception as e:
-                print(f"[IG crawler] {target}: {e}")
-        time.sleep(POLL_INTERVAL_SECONDS)
+                    for post in islice(posts, POSTS_PER_TARGET):
+                        fetched += 1
+                        caption = post.caption or ""
+                        if not caption:
+                            continue
+                        handle_post(
+                            post_id=post.shortcode,
+                            author_id=getattr(post, "owner_username", author),
+                            author_username=getattr(post, "owner_username", author),
+                            text=caption,
+                            created_at=getattr(post, "date_utc", None),
+                        )
+                    cooldown = 900
+                    _crawler_state.update(status="online",note=f"Direct profile check retrieved {fetched} posts.")
+                except Exception as e:
+                    if "429" in str(e) or "too many requests" in str(e).lower() or type(e).__name__ == "TooManyRequestsException":
+                        sleep_seconds = cooldown
+                        cooldown = min(cooldown * 2, 21600)
+                        retry_at = time.time() + sleep_seconds
+                        try:
+                            retry_file.write_text(str(retry_at))
+                        except OSError:
+                            print("[IG] Unable to persist retry time. Keeping the in-process cooldown.")
+                        when = datetime.fromtimestamp(retry_at, timezone.utc).isoformat()
+                        _crawler_state.update(status="cooling",note=f"HTTP 429. Next local check after {when}.")
+                        print(f"[IG] HTTP 429. Waiting {sleep_seconds}s.")
+                        break
+                    _crawler_state.update(status="degraded",note="Direct check failed: " + type(e).__name__)
+                    print("[IG] Direct check failed:",type(e).__name__)
+            if fetched == 0 and SERPER_API_KEY:
+                search_instagram_via_serper(target, limit=10)
+        time.sleep(sleep_seconds)
 
 
 def crawler_status():
@@ -321,7 +421,10 @@ app = FastAPI(lifespan=lifespan)
 # Locked to the local RedTraces AI dashboard instead of "*".
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[
+        f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+        for port in ("3000", os.getenv("RT_DASHBOARD_PORT", "5174"))
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -531,5 +634,3 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(app, host="127.0.0.1", port=8104, reload=False)
-
-

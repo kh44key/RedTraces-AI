@@ -1,0 +1,22 @@
+.si-pair{display:grid;grid-template-columns:1.15fr 1fr;gap:16px}
+.rt-main .si-pair .ax-block{padding:clamp(17px,1.7vw,26px)}
+.si-content{display:grid;grid-template-columns:minmax(130px,190px) 1fr;align-items:center;gap:clamp(15px,2vw,34px);padding:18px 0 5px}
+.si-orbit{position:relative;display:grid;place-items:center;aspect-ratio:1;max-width:190px;width:100%;border-radius:50%;margin:auto;box-shadow:0 0 27px #ff768213}
+.si-orbit>div{border-radius:50%;width:83%;height:83%;display:flex;flex-direction:column;justify-content:center;text-align:center;background:#16171c}
+.si-orbit b{font:600 clamp(23px,2.1vw,32px)/1.25 'Space Grotesk',sans-serif;letter-spacing:-.05em;color:#fafafa}
+.si-orbit span{font-size:11px;color:#c0bdcb;line-height:1.4;max-width:90%;margin:2px auto}
+.si-switch,.si-tools{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}
+.si-switch button,.si-tools button{font-size:12px;line-height:1.5;font-weight:600;border:1px solid #3c393f;color:#d9dae1;padding:7px 10px;border-radius:9px;background:#1e1e24;cursor:pointer}
+.si-switch button[aria-pressed=true],.si-tools button:first-child{background:#fa7887;color:#220911;border-color:transparent}
+.si-tools button:disabled{opacity:.58;cursor:default}
+.si-tools button:hover,.si-switch button:hover{border-color:#ff9aa4}
+.si-split{display:grid;gap:8px;align-items:center;grid-template-columns:9px 1fr auto 55px;color:#e1dfe7;font-size:13px;font-variant-numeric:tabular-nums;border-bottom:1px solid #33333b;padding:8px 0}
+.si-split i{width:8px;height:8px;border-radius:50%;background:#aaa}
+.si-split span{color:#cac8d2;text-align:right}
+.rt-main .si-breakdown p,.rt-main .si-ai p{font-size:13px;line-height:1.6;margin:11px 0;color:#c6c5cc}
+.si-metric{font-size:12px;font-weight:600;color:#ffacb5}
+.rt-main .si-ai textarea{display:block;background:#0e0f13;font-size:14px;resize:vertical;min-height:91px;line-height:1.5;border-radius:12px;padding:12px;width:100%;border:1px solid #383941}
+.si-ai output:not(:empty){display:block;margin-top:10px;padding:9px 12px;border-radius:9px;background:#2f2029;font-size:13px;color:#ffb2bc}
+.rt-main .si-mix .ax-scroll{margin-top:20px}
+@media(max-width:1190px){.si-pair{grid-template-columns:1fr}.si-content{grid-template-columns:160px 1fr}}
+@media(max-width:620px){.si-content{grid-template-columns:1fr}.si-orbit{width:160px}.si-switch button,.si-tools button{font-size:11.5px;padding:7px}.si-breakdown{min-width:0}}

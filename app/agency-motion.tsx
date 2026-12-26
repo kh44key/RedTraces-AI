@@ -22,7 +22,10 @@ export function useAgencyMotion(view: string, ready: boolean, busy: boolean, ena
     };
     const rise = [{opacity:0,transform:"translateY(30px)"},{opacity:1,transform:"translateY(0)"}];
     const page = document.querySelector(".rt-view");
-    if (page && view !== "overview") animate(page,[{opacity:0,transform:"translateY(10px)"},{opacity:1,transform:"translateY(0)"}],0,350);
+    if (page && view !== "overview" && !seen.current.has(page)) {
+      animate(page,[{opacity:0,transform:"translateY(10px)"},{opacity:1,transform:"translateY(0)"}],0,350);
+      seen.current.add(page);
+    }
     const nav = document.querySelector(".rt-topbar");
     if (nav && !navSeen.current) {
       animate(nav,[{opacity:0,transform:"translateY(-12px)"},{opacity:1,transform:"translateY(0)"}],0,500);
@@ -93,8 +96,8 @@ export function useAgencyMotion(view: string, ready: boolean, busy: boolean, ena
 }
 
 const chapters=[
-  {title:"Discover the right signals.",tag:"01 / DISCOVER",body:"Start with context. Focus your watchlists, explore candidate sources, and inspect the conversations that matter to your investigation.",detail:"Target watchlists · Source qualification",view:"discovery",cta:"Explore discovery",image:"/images/cyber-portrait.jpg",alt:"White cybernetic portrait with amber detailing"},
-  {title:"Connect the evidence.",tag:"02 / UNDERSTAND",body:"Separate observables from assumptions. Review source context, filter repetition, and follow the forwarding metadata that is actually available.",detail:"Noise filtering · Observable extraction · Provenance",view:"iocs",cta:"Inspect observables",image:"/images/intelligence-core.jpg",alt:"Conceptual black titanium intelligence core"},
+  {title:"Discover the right signals.",tag:"01 / DISCOVER",body:"Start with context. Inspect candidate sources and the conversations that matter to your investigation.",detail:"Public-source monitoring · Content qualification",view:"sources",cta:"Inspect collection",image:"/images/collection-network.jpg",alt:"Conceptual crimson communications network"},
+  {title:"Connect the evidence.",tag:"02 / UNDERSTAND",body:"Separate observables from assumptions. Review source context, filter repetition, and follow the forwarding metadata that is actually available.",detail:"Content relevance · Observable extraction · Provenance",view:"iocs",cta:"Inspect observables",image:"/images/evidence-prisms.jpg",alt:"Conceptual evidence prisms connected by a crimson thread"},
   {title:"Make the next move clear.",tag:"03 / REVIEW",body:"Prioritize evidence for human review. Package your findings into structured intelligence and detection drafts—not unverified conclusions.",detail:"Evidence confidence · Risk scoring · STIX export",view:"review",cta:"Open review queue",image:"/images/intelligence-core.jpg",alt:"Illuminated intelligence core, conceptual artwork"},
 ];
 export function IntelligenceStory({motion,onNavigate}:{motion:boolean;onNavigate:(view:string)=>void}) {

@@ -1,0 +1,49 @@
+{
+  "checked": "2026-12-26T17:38:56.873746+00:00",
+  "archive": {
+    "rows": 114637,
+    "unique": 111559,
+    "by_platform": {
+      "Telegram": 75567,
+      "X": 35992
+    },
+    "samples": [
+      {
+        "platform": "Telegram",
+        "rows": 58209,
+        "unique": 55239,
+        "empty": 0,
+        "repeated": 2970
+      },
+      {
+        "platform": "Telegram",
+        "rows": 20348,
+        "unique": 20328,
+        "empty": 0,
+        "repeated": 20
+      },
+      {
+        "platform": "X",
+        "rows": 36080,
+        "unique": 35992,
+        "empty": 3,
+        "repeated": 85
+      }
+    ]
+  },
+  "public": {
+    "checked": 334,
+    "public_pages": 169,
+    "matched": 1793,
+    "overlap": 82,
+    "extra": 1711,
+    "topics": {
+      "Incidents": 97,
+      "Phishing": 75,
+      "Security": 200,
+      "Vulnerabilities": 1071,
+      "Malware": 217,
+      "Ransomware": 51
+    }
+  }
+}

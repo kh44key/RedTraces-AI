@@ -15,9 +15,13 @@ crawler as offline, mirroring how X degrades when no accounts are active.
 
 import json
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
+from urllib.request import Request as UrlRequest, urlopen
+from urllib.parse import urlencode
 
 import mysql.connector
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -26,7 +30,7 @@ from fastapi.responses import HTMLResponse
 from mysql.connector import pooling
 from pydantic import BaseModel
 
-from pkcert_config import mysql_config, load_private_settings
+from pkcert_config import get_secret, mysql_config, load_private_settings
 from threat_indicators import analyze_text, PAKISTAN_ENTITY_INDICATORS
 from collector_ui import dashboard_html
 
@@ -44,6 +48,22 @@ MYSQL_CONFIG = mysql_config("facebook_leaks_db")
 _settings = load_private_settings()
 # Optional Netscape cookies.txt exported from a logged-in browser session.
 FB_COOKIES = _settings.get("PKCERT_FB_COOKIES", "").strip() or None
+SERPER_API_KEY = get_secret("SERPER_API_KEY")
+META_PAGE_ACCESS_TOKEN = get_secret("META_PAGE_ACCESS_TOKEN").strip()
+META_PAGE_IDS = list(dict.fromkeys(
+    page_id.strip()
+    for page_id in get_secret("META_PAGE_ID").split(",")
+    if page_id.strip()
+))
+META_GRAPH_API_VERSION = get_secret("META_GRAPH_API_VERSION", "v26.0").strip()
+CYBERSECURITY_RE = re.compile(
+    r"\b(cyber(?:security|\s+security|attack|attacks|threat|threats)?|"
+    r"malware|ransomware|phishing|vulnerabilit(?:y|ies)|exploit(?:ation)?|"
+    r"zero[ -]day|CVE-\d{4}-\d+|APT\d*|botnet|credential theft|"
+    r"data breach|data leak|IOC|indicator of compromise|threat intelligence|"
+    r"command[- ]and[- ]control|\bC2\b|trojan|infostealer)\b",
+    re.IGNORECASE,
+)
 
 # Pages/groups seeded on first run. The operator adds the real monitored
 # sources from the dashboard; these are just illustrative and can be removed.
@@ -152,10 +172,20 @@ def save_matched_leak(data):
         print(f"[Database Error] Failed to save Facebook post: {e}")
 
 
-def handle_post(post_id, author_id, author_username, text, created_at):
+def handle_post(
+    post_id,
+    author_id,
+    author_username,
+    text,
+    created_at,
+    *,
+    include_cybersecurity=False,
+):
     is_alert, domains_found, entities_found, severity = analyze_text(text)
-    if not is_alert:
+    if not is_alert and not (include_cybersecurity and CYBERSECURITY_RE.search(text)):
         return
+    if not is_alert:
+        severity = "Informational"
 
     now_iso = datetime.now(timezone.utc).isoformat()
     post_date_str = (
@@ -187,6 +217,69 @@ def handle_post(post_id, author_id, author_username, text, created_at):
 _crawler_state = {"status": "offline", "note": "Live collection disabled; local API ready."}
 
 
+def search_facebook_via_serper(target: str, limit: int = 10) -> int:
+    """Collect genuine, publicly indexed Facebook posts as a resilient fallback.
+
+    Facebook frequently blocks non-browser page requests.  When that happens,
+    Serper supplies public Facebook post URLs, titles and snippets.  We retain
+    the original URL for analyst verification and apply the exact same threat
+    filter used by the authenticated crawler before storing anything.
+    """
+    if not SERPER_API_KEY:
+        return 0
+
+    topic = (
+        '(Pakistan OR NADRA OR "gov.pk") '
+        '("data breach" OR "database leak" OR "hacked database" OR '
+        '"selling data" OR "credentials leak")'
+    )
+    if target and target != "public-facebook-index":
+        topic = f'"{target}" {topic}'
+    payload = json.dumps({"q": f"site:facebook.com {topic}", "num": limit}).encode()
+    request = UrlRequest(
+        "https://google.serper.dev/search",
+        data=payload,
+        headers={
+            "X-API-KEY": SERPER_API_KEY,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[Serper Facebook fallback] Request failed: {exc}")
+        return 0
+
+    inserted = 0
+    for result in body.get("organic", []):
+        link = str(result.get("link") or "").strip()
+        match = re.match(
+            r"https?://(?:www\.)?facebook\.com/([^/?#]+)/posts/([^/?#]+)",
+            link,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        author, _ = match.groups()
+        title = str(result.get("title") or "").strip()
+        snippet = str(result.get("snippet") or "").strip()
+        text = " — ".join(part for part in (title, snippet) if part)
+        if not text or not analyze_text(text)[0]:
+            continue
+        handle_post(
+            post_id=f"serper_{sha256(link.encode()).hexdigest()[:32]}",
+            author_id="serper-public-index",
+            author_username=author,
+            text=f"{text}\nSource: {link}",
+            created_at=result.get("date") or datetime.now(timezone.utc),
+        )
+        inserted += 1
+    print(f"[Serper Facebook fallback] Accepted {inserted} verified post(s).")
+    return inserted
+
+
 def get_monitored_targets():
     try:
         conn = get_db_connection()
@@ -201,54 +294,170 @@ def get_monitored_targets():
         return []
 
 
+def collect_meta_page_posts(page_id: str, limit: int = 25) -> tuple[int, int]:
+    """Fetch recent posts only from explicitly configured, authorized Pages.
+
+    The access token is sent only to Meta's Graph API and is never logged or
+    returned from this service. Posts are retained only when they match the
+    cybersecurity relevance filter or the existing exposure classifier.
+    """
+    if not META_PAGE_ACCESS_TOKEN:
+        raise RuntimeError("META_PAGE_ACCESS_TOKEN is not configured")
+
+    query = urlencode({
+        "fields": "id,message,created_time,permalink_url",
+        "limit": min(max(int(limit), 1), 25),
+        "access_token": META_PAGE_ACCESS_TOKEN,
+    })
+    url = (
+        f"https://graph.facebook.com/{META_GRAPH_API_VERSION}/"
+        f"{page_id}/posts?{query}"
+    )
+    request = UrlRequest(url, headers={"Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=25) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        # Do not include the request URL: it contains the bearer token.
+        detail = "Meta Graph API request failed"
+        if getattr(exc, "read", None):
+            try:
+                body = json.loads(exc.read().decode("utf-8"))
+                detail = str(body.get("error", {}).get("message") or detail)
+            except Exception:
+                pass
+        raise RuntimeError(detail) from None
+
+    posts = payload.get("data")
+    if not isinstance(posts, list):
+        raise RuntimeError("Meta Graph API returned an unexpected response")
+
+    accepted = 0
+    for post in posts:
+        text = str(post.get("message") or "").strip()
+        if not text:
+            continue
+        permalink = str(post.get("permalink_url") or "").strip()
+        stored_text = f"{text}\nSource: {permalink}" if permalink else text
+        before = count_saved_post(str(post.get("id") or ""))
+        handle_post(
+            post_id=post.get("id"),
+            author_id=page_id,
+            author_username=page_id,
+            text=stored_text,
+            created_at=post.get("created_time"),
+            include_cybersecurity=True,
+        )
+        if before == 0 and is_cybersecurity_relevant(text):
+            accepted += 1
+    return len(posts), accepted
+
+
+def is_cybersecurity_relevant(text: str) -> bool:
+    return bool(CYBERSECURITY_RE.search(text)) or bool(analyze_text(text)[0])
+
+
+def count_saved_post(post_id: str) -> int:
+    if not post_id:
+        return 0
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM fb_leaks WHERE post_id = %s LIMIT 1", (post_id,))
+        found = cursor.fetchone()
+        cursor.close()
+        conn.close()
+        return int(bool(found))
+    except Exception:
+        return 0
+
+
 def run_crawler_poll():
     import time
 
+    if META_PAGE_ACCESS_TOKEN and META_PAGE_IDS:
+        _crawler_state.update(
+            status="online",
+            note=f"Meta Graph API configured for {len(META_PAGE_IDS)} authorized Page(s).",
+        )
+        print(f"[FB] Official Meta Graph API collector active for {len(META_PAGE_IDS)} configured Page(s).")
+        while True:
+            fetched_total = 0
+            accepted_total = 0
+            errors = []
+            for page_id in META_PAGE_IDS:
+                try:
+                    fetched, accepted = collect_meta_page_posts(page_id, limit=25)
+                    fetched_total += fetched
+                    accepted_total += accepted
+                except Exception as exc:
+                    errors.append(str(exc))
+            if errors:
+                # Surface a short, sanitized diagnostic without any token data.
+                _crawler_state.update(status="degraded", note="; ".join(errors)[:400])
+                print(f"[FB Meta] collection issue: {errors[0][:300]}")
+            else:
+                _crawler_state.update(
+                    status="online",
+                    note=(f"Checked {fetched_total} recent post(s); "
+                          f"stored {accepted_total} new cybersecurity-relevant post(s)."),
+                )
+                print(f"[FB Meta] checked={fetched_total}, relevant_new={accepted_total}")
+            time.sleep(POLL_INTERVAL_SECONDS)
+        return
+
     try:
         from facebook_scraper import get_posts
-    except Exception:
-        _crawler_state.update(
-            status="offline",
-            note="facebook-scraper not installed. Run: pip install facebook-scraper",
-        )
-        print(
-            "[FB] facebook-scraper missing — API stays up, crawler idle."
-            " Install with: pip install facebook-scraper"
-        )
-        while True:  # keep the service alive; file uploads still classify
-            time.sleep(POLL_INTERVAL_SECONDS)
+        scraper_available = True
+    except Exception as exc:
+        get_posts = None
+        scraper_available = False
+        print(f"[FB] Direct scraper unavailable ({exc}); using public-index fallback.")
 
     _crawler_state.update(
-        status="online",
-        note="Cookies loaded." if FB_COOKIES else "Public reach (no cookies).",
+        status="online" if scraper_available or SERPER_API_KEY else "offline",
+        note=(
+            "Authenticated cookies loaded; public-index fallback ready."
+            if FB_COOKIES and SERPER_API_KEY
+            else "Authenticated cookies loaded."
+            if FB_COOKIES
+            else "Public-index fallback ready."
+            if SERPER_API_KEY
+            else "No usable Facebook collection method configured."
+        ),
     )
-    print("[FB] facebook-scraper monitor active...")
+    print("[FB] Facebook monitor active...")
 
     while True:
         targets = get_monitored_targets()
         if not targets:
             _crawler_state["note"] = "No pages/groups added yet."
         for target in targets:
-            try:
-                for post in get_posts(
-                    target,
-                    pages=2,
-                    cookies=FB_COOKIES,
-                    options={"comments": False, "reactors": False},
-                ):
-                    text = post.get("text") or ""
-                    if not text:
-                        continue
-                    handle_post(
-                        post_id=post.get("post_id")
-                        or f"{target}_{post.get('time')}",
-                        author_id=target,
-                        author_username=target,
-                        text=text,
-                        created_at=post.get("time"),
-                    )
-            except Exception as e:
-                print(f"[FB crawler] @{target}: {e}")
+            fetched = 0
+            if scraper_available:
+                try:
+                    for post in get_posts(
+                        target,
+                        pages=2,
+                        cookies=FB_COOKIES,
+                        options={"comments": False, "reactors": False},
+                    ):
+                        fetched += 1
+                        text = post.get("text") or ""
+                        if not text:
+                            continue
+                        handle_post(
+                            post_id=post.get("post_id")
+                            or f"{target}_{post.get('time')}",
+                            author_id=target,
+                            author_username=target,
+                            text=text,
+                            created_at=post.get("time"),
+                        )
+                except Exception as e:
+                    print(f"[FB crawler] @{target}: {e}")
+            if fetched == 0:
+                search_facebook_via_serper(target, limit=10)
         time.sleep(POLL_INTERVAL_SECONDS)
 
 
@@ -284,7 +493,10 @@ app = FastAPI(lifespan=lifespan)
 # can reach this loopback API from the operator's browser.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=[
+        f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+        for port in ("3000", os.getenv("RT_DASHBOARD_PORT", "5174"))
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -494,5 +706,3 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(app, host="127.0.0.1", port=8103, reload=False)
-
-

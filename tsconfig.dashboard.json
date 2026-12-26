@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["next-env.d.ts", "app/vite-env.d.ts", "app/dashboard-client.tsx", "app/layout.tsx"],
+  "compilerOptions": {"incremental": false}
+}

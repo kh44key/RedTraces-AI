@@ -25,6 +25,7 @@ from telethon.errors import (
 )
 from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.tl.functions.messages import ImportChatInviteRequest
+from telegram_intelligence import relevant as cti_relevant, extract as extract_observables
 
 # =========================================================================
 # CONFIGURATION
@@ -102,6 +103,14 @@ def init_db():
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     """)
 
+    conn.commit()
+
+    cursor.execute("SHOW COLUMNS FROM leaks LIKE 'evidence'")
+    if not cursor.fetchone():
+        cursor.execute("ALTER TABLE leaks ADD COLUMN evidence JSON NULL")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS source_assessments (
+        handle VARCHAR(255) PRIMARY KEY, assessed_at VARCHAR(64), result JSON
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
     conn.commit()
 
     # Load previously saved channels into memory
@@ -229,6 +238,9 @@ def analyze_text(text):
     if (matched_domains or matched_entities) and has_indicator:
         return True, list(set(matched_domains)), list(set(matched_entities))
 
+    if cti_relevant(text):
+        return True, extract_observables(text)["Domain"], list(set(matched_entities))
+
     return False, [], []
 
 
@@ -241,8 +253,8 @@ def save_matched_leak(data):
             """
             INSERT IGNORE INTO leaks (
                 channel, message_id, detected_domains, 
-                detected_entities, text, message_date, processed_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                detected_entities, text, message_date, processed_at, evidence
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 data["channel"],
@@ -252,13 +264,17 @@ def save_matched_leak(data):
                 data["text"],
                 str(data["message_date"]),
                 str(data["processed_at"]),
+                json.dumps(data.get("evidence", {})),
             ),
         )
         conn.commit()
+        inserted = cursor.rowcount
         cursor.close()
         conn.close()
+        return inserted > 0
     except Exception as e:
         print(f"[Database Error] Failed saving Telegram leak: {e}")
+        raise
 
 
 def clean_row_json(row):
@@ -272,34 +288,81 @@ def clean_row_json(row):
         elif row.get(field) is None:
             row[field] = []
     row.setdefault("severity", "unknown")
+    evidence = row.get("evidence") or {}
+    if isinstance(evidence, str):
+        try: evidence = json.loads(evidence)
+        except ValueError: evidence = {}
+    row["metadata"] = {"iocs": extract_observables(row.get("text", "")),
+                       "classification": "CTI-relevant; requires analyst verification",
+                       "forward_origin": evidence.get("forward_origin")}
     return row
+
+
+def forward_evidence(message):
+    header = getattr(message, "fwd_from", None)
+    if not header:
+        return {}
+    origin = getattr(getattr(header, "from_id", None), "channel_id", None)
+    return {"forward_origin": {"channel_id": str(origin) if origin else None,
+            "message_id": getattr(header, "channel_post", None),
+            "date": str(getattr(header, "date", "")),
+            "status": "visible_metadata" if origin else "hidden_or_unavailable",
+            "complete_chain_known": False}}
 
 
 # =========================================================================
 # FASTAPI APP & TELETHON MESSAGING EVENT
 # =========================================================================
+async def monitor_existing_session():
+    """Retry transient failures only, without creating channels or requesting a login."""
+    global client
+    delay = 60
+    while True:
+        current = None
+        try:
+            current = TelegramClient("/data/monitor_session", API_ID, API_HASH, use_ipv6=False,
+                                     connection=connection.ConnectionTcpObfuscated,
+                                     connection_retries=2, timeout=15, flood_sleep_threshold=0)
+            client = current
+            collector_state.update(status="connecting", note="Checking the existing Telegram session.")
+            await asyncio.wait_for(current.connect(), timeout=45)
+            if not await asyncio.wait_for(current.is_user_authorized(), timeout=20):
+                collector_state.update(status="offline", note="Session login required. Use the local setup guide.")
+                return
+            current.add_event_handler(incoming_message_handler, events.NewMessage())
+            collector_state.update(status="online", note="Session connected. Check latest arrivals separately.")
+            delay = 60
+            await current.run_until_disconnected()
+            reason = "Network disconnected"
+        except asyncio.CancelledError:
+            raise
+        except FloodWaitError:
+            collector_state.update(status="offline", note="Telegram rate limit. Collection paused.")
+            return
+        except (TimeoutError, OSError, ConnectionError) as exc:
+            reason = "Connection timed out" if isinstance(exc, TimeoutError) else "Network unavailable"
+        except Exception as exc:
+            collector_state.update(status="offline", note="Session check failed. Review local configuration.")
+            print("Telegram session check stopped", type(exc).__name__, flush=True)
+            return
+        finally:
+            if current is not None:
+                with suppress(Exception):
+                    await asyncio.wait_for(current.disconnect(), timeout=10)
+            client = None
+        collector_state.update(status="offline", note=f"{reason}. Retrying in {delay} seconds.")
+        await asyncio.sleep(delay)
+        delay = min(900, delay * 2)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global client
     task = None
-    enabled = get_secret("TELEGRAM_ENABLED", "false").lower() == "true"
-    try:
-        if enabled and API_ID and API_HASH:
-            client = TelegramClient("/data/monitor_session", API_ID, API_HASH, use_ipv6=False)
-            await asyncio.wait_for(client.connect(), timeout=25)
-            if await client.is_user_authorized():
-                client.add_event_handler(incoming_message_handler, events.NewMessage())
-                collector_state.update(status="online", note="Authenticated session; monitoring configured channels.")
-                task = asyncio.create_task(client.run_until_disconnected())
-            else:
-                collector_state.update(status="offline", note="Session login required; see the setup guide.")
-                await client.disconnect()
-        elif enabled:
+    if get_secret("TELEGRAM_ENABLED", "false").lower() == "true":
+        if API_ID and API_HASH:
+            task = asyncio.create_task(monitor_existing_session())
+        else:
             collector_state.update(status="offline", note="Set TELEGRAM_API_ID and TELEGRAM_API_HASH.")
-    except Exception:
-        collector_state.update(status="offline", note="Telegram connection failed; local API remains available.")
-        if client and client.is_connected():
-            await client.disconnect()
     try:
         yield
     finally:
@@ -307,8 +370,6 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-        if client and client.is_connected():
-            await client.disconnect()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -359,22 +420,10 @@ async def incoming_message_handler(event):
             "text": raw_text,
             "message_date": event.message.date,
             "processed_at": datetime.now(timezone.utc),
+            "evidence": forward_evidence(event.message),
         }
 
-        snippet = raw_text[:140].replace("\n", " ")
-        print(f"\n[!] ALERT: TELEGRAM LEAK IDENTIFIED")
-        print(f"Source Channel : @{record['channel']}")
-        print(
-            "Matched Domain :"
-            f" {', '.join(domains_found) if domains_found else '(none)'}"
-        )
-        print(
-            "Matched Entity :"
-            f" {', '.join(entities_found) if entities_found else '(none)'}"
-        )
-        print(f"Snippet        : {snippet}...")
-        print("=" * 60)
-
+        # Channel names and raw text must stay out of operational logs.
         save_matched_leak(record)
 
 
@@ -383,6 +432,80 @@ async def incoming_message_handler(event):
 # =========================================================================
 class AddChannelRequest(BaseModel):
     link: str
+
+
+class QualifyRequest(BaseModel):
+    handle: str
+    join_if_relevant: bool = False
+
+
+qualification_lock = asyncio.Lock()
+
+
+@app.get("/source-assessments")
+async def source_assessments():
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT result FROM source_assessments ORDER BY assessed_at DESC")
+        return [json.loads(r["result"]) if isinstance(r["result"], str) else r["result"] for r in cursor.fetchall()]
+    finally:
+        cursor.close(); conn.close()
+
+
+@app.post("/qualify-channel")
+async def qualify_channel(req: QualifyRequest):
+    """Sample 20 public posts, then optionally join and import up to 60 recent posts."""
+    handle = req.handle.strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", handle):
+        raise HTTPException(422, "Use a public channel handle.")
+    if collector_state["status"] != "online":
+        raise HTTPException(409, "An authenticated Telegram session is required.")
+    if qualification_lock.locked():
+        raise HTTPException(409, "Another source assessment is running. Retry later.")
+    async with qualification_lock:
+        try:
+            entity = await client.get_entity(handle)
+            if not getattr(entity, "broadcast", False) or not getattr(entity, "username", None):
+                raise HTTPException(422, "Only public broadcast channels are supported by automatic qualification.")
+            posts = [m async for m in client.iter_messages(entity, limit=20) if m.raw_text]
+            matches = [m for m in posts if analyze_text(m.raw_text)[0]]
+            ratio = len(matches) / max(len(posts), 1)
+            qualified = len(posts) >= 5 and len(matches) >= 3 and ratio >= 0.35
+            result = {"name": handle, "platform": "Telegram", "posts": len(posts), "relevant": len(matches),
+                      "score": round(ratio * 100), "state": "Qualified" if qualified else "Not retained",
+                      "reason": "Recent post content evaluated with CTI context rules; not a maliciousness verdict.",
+                      "assessed_at": datetime.now(timezone.utc).isoformat(), "imported": 0,
+                      "samples": [{"message_id": m.id, "url": f"https://t.me/{handle}/{m.id}", "text": m.raw_text[:280]} for m in matches[:3]]}
+            if qualified and req.join_if_relevant:
+                if len(CHANNELS_TO_WATCH) >= 20 and handle.lower() not in [h.lower() for h in CHANNELS_TO_WATCH]:
+                    raise HTTPException(409, "The configured monitoring limit of 20 channels is reached.")
+                await add_channel(AddChannelRequest(link=handle))
+                result["state"] = "Monitoring"
+                async for message in client.iter_messages(entity, limit=60):
+                    accepted, domains, entities = analyze_text(message.raw_text)
+                    if not accepted:
+                        continue
+                    inserted = save_matched_leak({"channel": handle, "message_id": message.id,
+                        "detected_domains": domains, "detected_entities": entities, "text": message.raw_text,
+                        "message_date": message.date, "processed_at": datetime.now(timezone.utc),
+                        "evidence": forward_evidence(message)})
+                    result["imported"] += int(inserted)
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            try:
+                cursor.execute("INSERT INTO source_assessments (handle,assessed_at,result) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE assessed_at=VALUES(assessed_at),result=VALUES(result)",
+                               (handle, result["assessed_at"], json.dumps(result)))
+                conn.commit()
+            finally:
+                cursor.close(); conn.close()
+            return result
+        except FloodWaitError as e:
+            raise HTTPException(429, f"Telegram requested a wait of {e.seconds} seconds; stop and retry later.")
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(400, f"Source could not be assessed ({type(e).__name__}).")
 
 
 def parse_link(link: str):

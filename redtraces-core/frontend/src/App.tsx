@@ -695,6 +695,7 @@ export default function App() {
             <NavItem icon={Activity} label="Confidence feed" count={DEMO_SCORED_IOCS.length} active={workspaceView === "confidence"} onClick={() => setWorkspaceView("confidence")} />
             <NavItem icon={ShieldCheck} label="ATT&CK heatmap" active={workspaceView === "attack"} onClick={() => setWorkspaceView("attack")} />
             <NavItem icon={GitBranch} label="Campaign graph" active={workspaceView === "campaigns"} onClick={() => setWorkspaceView("campaigns")} />
+            <NavItem icon={ShieldCheck} label="False-flag review" active={workspaceView === "falseflag"} onClick={() => setWorkspaceView("falseflag")} />
             <NavItem icon={Clock3} label="Review queue" count={DEMO_PENDING_RULES.length} active={workspaceView === "review"} onClick={() => setWorkspaceView("review")} />
             <NavItem icon={FileCode2} label="Weekly report" active={workspaceView === "report"} onClick={() => setWorkspaceView("report")} />
           </nav>
@@ -804,6 +805,7 @@ export default function App() {
               ["confidence", "Confidence"],
               ["attack", "ATT&CK"],
               ["campaigns", "Campaigns"],
+              ["falseflag", "False-flag review"],
               ["review", "Review queue"],
               ["report", "Weekly report"],
               ["settings", "Settings"],

@@ -1,0 +1,107 @@
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+import sys
+assert sys.argv[1].isdigit()
+with sync_playwright() as p:
+ br=p.chromium.launch(headless=True,executable_path="C:/Program Files/Google/Chrome/Application/chrome.exe",args=["--enable-unsafe-swiftshader"])
+ pg=br.new_page(viewport={'width':1440,'height':920},device_scale_factor=1)
+ errors=[]
+ pg.on('pageerror',lambda e:errors.append(type(e).__name__))
+ pg.goto('http://localhost:'+sys.argv[1]+'/',wait_until='domcontentloaded')
+ try:pg.wait_for_selector('.rt-view',timeout=16000)
+ except:print('Missing view')
+ pg.set_default_timeout(14000)
+ pg.wait_for_timeout(1500)
+ try:pg.wait_for_selector('.rt-refresh:not([disabled])',timeout=55000)
+ except:print("loading timeout")
+ pg.wait_for_timeout(900)
+ print("JS status",pg.evaluate("document.querySelector('.rt-stat strong')?.textContent"),pg.locator('.rt-main').get_by_text('Some services are unavailable',exact=False).count())
+ assert pg.locator('.si-orbit b').inner_text()=='111,559'
+ pg.get_by_role("button",name="Direct collection",exact=True).click()
+ assert "Reddit" in pg.locator('.si-breakdown').inner_text()
+ pg.get_by_role("button",name="Publisher feeds",exact=True).click()
+ assert "Bluesky" in pg.locator('.si-breakdown').inner_text()
+ pg.get_by_role("button",name="Try example").click()
+ pg.get_by_role("button",name="Analyze post",exact=False).click()
+ pg.locator('.si-ai output').filter(has_text='CTI relevant').wait_for(timeout=26000)
+ pg.locator('.si-ai textarea').fill('Our staff attended a summer picnic on the weekend.')
+ pg.locator('.si-tools button').first.click()
+ pg.locator('.si-ai output').filter(has_text='Low relevance').wait_for(timeout=26000)
+ assert '84.94%' in pg.locator('.si-metric').inner_text()
+ print('Local AI positive and negative decisions verified')
+
+ pg.emulate_media(reduced_motion="reduce")
+ pg.wait_for_timeout(250)
+ nav=pg.locator('nav[aria-label="Main navigation"] button')
+ print('Tabs',nav.count())
+ for i in range(1,nav.count()):
+  try:
+   nav.nth(i).click()
+   pg.wait_for_selector('.rt-view')
+   pg.wait_for_timeout(450)
+   if i in (5,6,25,26):
+    pg.wait_for_selector('.rt-refresh:not([disabled])',timeout=55000)
+    pg.wait_for_timeout(250)
+   if i==1:
+    pg.locator('.ax-seg button').nth(1).click()
+    assert pg.locator('.ax-scroll').nth(1).locator('tbody tr').count()==11
+    pg.locator('.ax-seg button').nth(2).click()
+    assert pg.locator('.ax-scroll').nth(1).locator('tbody tr').count()==10
+    pg.locator('.ax-seg button').nth(0).click()
+    pg.locator('.ax-seg button').nth(3).click()
+    pg.locator('.ax-seg button').nth(1).click()
+    pg.locator('.ax-filename').first.click()
+    box=pg.locator('dialog.ax-dialog')
+    box.locator('tbody tr').first.wait_for()
+    assert box.locator('tbody tr').count()==40
+    box.locator('.ax-pages button').last.click()
+    assert box.locator('tbody td').first.inner_text()=='41'
+    box.locator('input').fill('ID-')
+    assert box.locator('tbody tr').count()==40
+    pg.keyboard.press('Escape')
+    box.wait_for(state="hidden")
+    pg.locator('.ax-seg button').nth(2).click()
+    pg.locator('.ax-filename').nth(1).click()
+    box.locator('tbody tr').first.wait_for()
+    box.get_by_text('CISA KEV only').click()
+    assert box.locator('tbody tr').count()>0
+    assert box.locator('tbody tr').first.locator('td').last.inner_text()=='Yes'
+    box.get_by_text('Close ×').click()
+    pg.locator('.ax-seg button').first.click()
+    pg.get_by_text('SHA-256',exact=True).first.click()
+    assert len(pg.locator('.ax-hash').inner_text())==64
+    pg.locator('.ax-series button').nth(5).focus()
+    assert pg.locator('.ax-series button').nth(5).get_attribute('aria-pressed')=='true'
+    pg.evaluate('window.scrollTo(0,0)')
+   if i in (1,2):
+    with pg.expect_download() as download:
+     pg.locator('.ax-titlebar button').first.click()
+    import json
+    raw=Path(download.value.path()).read_text()
+    assert 't.me/+' not in raw and 'REDTRACES_' not in raw
+    snap=json.loads(raw)
+    assert len(snap['sheets' if i==1 else 'results'])==21
+    print('export verified',i)
+   if i in [3,6,23]:
+    assert pg.locator('.ax-pages').first.is_visible()
+    pg.locator('.ax-pages button').nth(1).click()
+    assert pg.locator('.ax-pages span').first.inner_text().startswith('61')
+   if i in [5,25,22,23,27,28,29]:print('filtered rows',pg.locator('.ax-ribbon b').first.inner_text())
+   print(i,pg.locator('main').get_attribute('data-view'),pg.evaluate("document.querySelector('.rt-view').innerText.length"),pg.evaluate("document.documentElement.scrollWidth"),pg.locator('.ax-ribbon').count())
+   assert pg.evaluate("document.documentElement.scrollWidth")<=1440
+  except Exception as e:print('failed',i,type(e).__name__,e.__traceback__.tb_lineno);raise RuntimeError('Check failed on tab '+str(i)) from None
+ nav.nth(0).click()
+ pg.set_viewport_size(dict(width=390,height=844))
+ pg.wait_for_timeout(800)
+ print(pg.title(),pg.locator('.rt-view').count(),pg.evaluate('document.documentElement.scrollWidth'))
+
+ pg.locator('.rt-mobile-menu').click()
+ pg.locator('.ax-select').click()
+ pg.locator('.ax-options button').nth(1).click()
+ assert pg.locator('main').get_attribute('data-view')=='library'
+ pg.wait_for_timeout(450)
+ assert pg.evaluate('document.documentElement.scrollWidth')==390
+ assert not pg.locator('.rt-sidebar').is_visible()
+ print('Mobile navigation OK')
+ assert not errors,errors
+ br.close()

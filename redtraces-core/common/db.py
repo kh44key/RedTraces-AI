@@ -38,6 +38,24 @@ async def init_db() -> None:
             text("SELECT pg_advisory_xact_lock(hashtext('redtracesai:init_db'))")
         )
         await connection.run_sync(Base.metadata.create_all)
+        await connection.execute(
+            text(
+                "ALTER TABLE darkweb_claims ADD COLUMN IF NOT EXISTS "
+                "independent_labeled_by UUID REFERENCES apt_users(id)"
+            )
+        )
+        await connection.execute(
+            text(
+                "ALTER TABLE darkweb_claims ADD COLUMN IF NOT EXISTS "
+                "corroboration_references JSONB NOT NULL DEFAULT '[]'::jsonb"
+            )
+        )
+        # `create_all` creates new tables but does not add columns to an
+        # existing apt_users table. Keep this additive compatibility migration
+        # idempotent until a versioned Alembic migration is introduced.
+        await connection.execute(text("ALTER TABLE apt_users ADD COLUMN IF NOT EXISTS email VARCHAR(320)"))
+        await connection.execute(text("ALTER TABLE apt_users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE"))
+        await connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_apt_users_email_lower ON apt_users (lower(email)) WHERE email IS NOT NULL"))
         constraint_definition = await connection.scalar(
             text(
                 """
@@ -48,9 +66,9 @@ async def init_db() -> None:
                 """
             )
         )
-        if constraint_definition and (
-            "'discord'" not in constraint_definition
-            or "'autodiscovery'" not in constraint_definition
+        required_platforms = ("discord", "autodiscovery", "x", "facebook", "instagram")
+        if constraint_definition and any(
+            f"'{platform}'" not in constraint_definition for platform in required_platforms
         ):
             await connection.execute(
                 text(
@@ -69,7 +87,10 @@ async def init_db() -> None:
                             'discord',
                             'reddit',
                             'darkweb',
-                            'autodiscovery'
+                            'autodiscovery',
+                            'x',
+                            'facebook',
+                            'instagram'
                         )
                     )
                     """

@@ -18,7 +18,7 @@ export const defaults: URLs = {
   instagram: "http://127.0.0.1:8104",
   facebook: "http://127.0.0.1:8103",
   twitter: "http://127.0.0.1:8102",
-  telegram: "http://127.0.0.1:8200",
+  telegram: import.meta.env.VITE_LOCAL_INFERENCE_ONLY === "1" ? "http://127.0.0.1:8201" : "http://127.0.0.1:8200",
 };
 // Source order used across the overview, and each source's accent colour.
 const SOURCES: Source[] = ["forums", "instagram", "facebook", "twitter", "telegram"];
@@ -328,6 +328,7 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
   const [targets, setTargets] = useState<Row[]>([]);
   const [accounts, setAccounts] = useState<Row[]>([]);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [reportStats, setReportStats] = useState<{reports:number; topics:number; succeeded:number; enabled:boolean; checked:string} | null>(null);
   const [monitoredSources, setMonitoredSources] = useState(0);
   const [forumPeriod, setForumPeriod] = useState<ForumPeriod>("all");
   const [forumTab, setForumTab] = useState<ForumTab>("signals");
@@ -397,7 +398,12 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
         }
         setRows(d.alerts || []);
         setTotalRecords(Number(d.total ?? d.alerts?.length ?? 0));
-        setMonitoredSources(Number(d.monitored_sources ?? 425));
+        setMonitoredSources(Number(d.monitored_sources ?? 0));
+        setReportStats(d.public_feed ? {
+          reports: d.public_feed.reports, topics: d.public_feed.topics, succeeded: d.public_feed.succeeded,
+          enabled: d.collection_enabled === true,
+          checked: (d.public_feed.checks || []).map((c: {checked:string})=>c.checked).sort().pop() || ""
+        } : null);
         setSeverityStats(d.severity || {});
         setTargets([]);
         setRangeText(
@@ -499,7 +505,12 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
         }
         setRows(d.alerts || []);
         setTotalRecords(Number(d.total ?? d.alerts?.length ?? 0));
-        setMonitoredSources(Number(d.monitored_sources ?? 425));
+        setMonitoredSources(Number(d.monitored_sources ?? 0));
+        setReportStats(d.public_feed ? {
+          reports: d.public_feed.reports, topics: d.public_feed.topics, succeeded: d.public_feed.succeeded,
+          enabled: d.collection_enabled === true,
+          checked: (d.public_feed.checks || []).map((c: {checked:string})=>c.checked).sort().pop() || ""
+        } : null);
         setSeverityStats(d.severity || {});
         setRangeText(
           d.range_start_utc
@@ -533,7 +544,7 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
         <b>{online ? "SOURCE API ONLINE" : "SOURCE API OFFLINE"}</b>
         <span>
           {online
-            ? `Receiving live data from ${base}`
+            ? `Reading stored records from ${base}`
             : `Start the attached ${type} Python application at ${base}`}
         </span>
         <button onClick={() => void load()}>REFRESH</button>
@@ -578,6 +589,13 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
               SEVERITY SCORE
             </button>
           </div>
+          {reportStats && <section className="rt-panel ev-panel" aria-label="Public forum reporting">
+            <span className="rt-eyebrow">KREBS ON SECURITY + US DOJ · PUBLIC REPORTING</span>
+            <h2>{reportStats.reports} distinct public reports in storage</h2>
+            <p>{reportStats.enabled ? "Public monitoring enabled" : "Monitoring paused"} · {reportStats.succeeded} of {reportStats.topics} publisher checks passed
+              {reportStats.checked ? " · Last check "+new Date(reportStats.checked).toLocaleString() : ""}</p>
+            <p>Reports cover forum activity. Direct crawling is off. Filters below use capture time. Report dates identify original publication. Scores measure topic relevance. An analyst must assess incident severity.</p>
+          </section>}
           <section className="forum-filter glass" aria-label="Dark Forums filters">
             <div className="period-filter" aria-label="Preset time range">
               {(
@@ -743,7 +761,7 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
               <div key={String(t.id || t.username || t.handle || i)}>
                 <i />
                 <b>{String(t.title || t.username || t.handle || "Source")}</b>
-                <span>{type === "telegram" && !accounts.some((a) => a.active) ? "CONFIGURED" : "ACTIVE"}</span>
+                <span>{accounts.some((a) => a.active) ? "MONITORED" : "CONFIGURED"}</span>
               </div>
             ))}
           </div>
@@ -756,8 +774,8 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
                     {
                       accounts.filter((a) => a.status === "online").length
                     }{" "}
-                    of {accounts.length} online — requests are rotated across
-                    these logins/sessions to avoid rate limits
+                    of {accounts.length} online — collection respects platform
+                    access and rate limits
                   </b>
                 </div>
               </div>
@@ -836,7 +854,7 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
         {rows.length ? (
           <div className="table">
             <div className="tr th">
-              <span>RISK</span>
+              <span>{type === "forums" ? "RELEVANCE" : "RISK"}</span>
               <span>SOURCE</span>
               <span>CAPTURED INTELLIGENCE</span>
               <span>TIME</span>
@@ -868,13 +886,15 @@ export function ModuleView({ type, url }: { type: Source; url: string }) {
                       r.matched_keywords ||
                       "Captured record",
                   )}
+                  {r.kind === "public_report" && (/^https:\/\/krebsonsecurity\.com\/20\d\d\/\d\d\/[a-z0-9_-]+\/$/i.test(String(r.url)) || /^https:\/\/www\.justice\.gov\/opa\/pr\/[a-z0-9-]+$/.test(String(r.url))) &&
+                    <small><a href={String(r.url)} target="_blank" rel="noopener noreferrer">Read publisher report ↗</a></small>}
                 </span>
                 <span>
                   {String(
                     r.processed_at || r.message_date || r.tweet_date || r.first_seen_utc || "",
                   ).slice(0, 19)}
                 </span>
-                <em>STORED</em>
+                <em>{r.kind === "public_report" ? "REPORT" : "STORED"}</em>
               </div>
             ))}
           </div>
@@ -942,7 +962,7 @@ export function Connections({
               "forums",
               "#",
               "DARK FORUMS",
-              "Docker starts the local forum API. Ingest alerts through /api/alerts.",
+              "The local API reads public forum reports and approved alerts.",
               "5000",
             ],
             [
@@ -1113,5 +1133,3 @@ export default function Home() {
     </main>
   );
 }
-
-
