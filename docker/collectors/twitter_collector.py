@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import sqlite3
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -16,7 +17,7 @@ from pydantic import BaseModel
 from pkcert_config import mysql_config, get_secret
 from twscrape import API, gather
 
-from x_account_manager import POOL_DB, pool_status
+from x_account_manager import POOL_DB, pool_status, _lock_summary
 
 # =========================================================================
 # CONFIGURATION
@@ -551,9 +552,7 @@ async def run_twscrape_poll():
         print("[*] Add more with:  python add_x_account.py add")
 
     search_queries = [
-        '(pakistan OR "gov.pk" OR nadra OR fbr) ("data leak" OR "data breach" OR'
-        ' "database leak" OR "selling db" OR "combolist") -neet -exam -"paper'
-        ' leak"'
+        '("Air University" OR NADRA OR Pakistan) (cybersecurity OR "incident response" OR "security advisory" OR "cybercrime")'
     ]
 
     print("[+] Zero-cost TWSCRAPE monitor active...")
@@ -577,11 +576,11 @@ async def run_twscrape_poll():
                         text=tweet.rawContent,
                         created_at=tweet.date,
                     )
-                if not tweets:
-                    await asyncio.to_thread(search_x_via_serper, query, 10)
             except Exception as e:
-                print(f"[twscrape search info] Notice: {e}")
-                await asyncio.to_thread(search_x_via_serper, query, 10)
+                print("[X] Public search unavailable",type(e).__name__)
+        if not any(row["status"] == "online" for row in await pool_status()):
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+            continue
 
         target_users = get_monitored_channels_from_db()
         for target_user in target_users:
@@ -728,13 +727,28 @@ async def add_channel(req: AddChannelRequest):
         raise HTTPException(500, f"Database failure: {e}")
 
 
+def read_status_snapshot():
+    """Read only nonsecret columns. Leave the collector's asyncio locks on its own loop."""
+    con=sqlite3.connect("file:"+POOL_DB+"?mode=ro",uri=True,timeout=3)
+    try:
+        rows=con.execute("SELECT username,active,last_used,locks,coalesce(length(error_msg),0)>0 FROM accounts").fetchall()
+    finally:
+        con.close()
+    result=[]
+    for username,active,last_used,locks,has_error in rows:
+        cooldown=_lock_summary(json.loads(locks or "{}") or {})
+        status="inactive" if not active else "error" if has_error else "cooling" if cooldown else "online"
+        result.append(dict(username=username,status=status,active=bool(active),last_used=last_used,
+                           note="Account requires attention" if has_error else cooldown))
+    return result
+
+
 @app.get("/accounts")
 async def list_accounts():
-    """Live status of every X account twscrape rotates between."""
     try:
-        return await pool_status()
-    except Exception as e:
-        raise HTTPException(500, f"Failed reading the X account pool: {e}")
+        return await asyncio.to_thread(read_status_snapshot)
+    except (sqlite3.Error,ValueError,TypeError) as exc:
+        raise HTTPException(503,"Account status temporarily unavailable") from exc
 
 
 @app.get("/channels")
