@@ -18,7 +18,7 @@ import FalseFlagReview from "./false-flag-review";
 import DarkWebClaims from "./darkweb-claims";
 import Investigations from "./investigations";
 import IOCReputation from "./ioc-reputation";
-import { apiRows, normalizeLiveSignal, indicatorsFromSignals } from "./live-data";
+import { apiRows, normalizeLiveSignal, indicatorsFromSignals, uniqueLiveSignals } from "./live-data";
 import {
   Connections,
   ModuleView,
@@ -367,6 +367,40 @@ function Panel({
     </section>
   );
 }
+type BulletinSummary = {
+  checked: string; sources: number; pages: number; added: number; stored: number;
+  topics: {name: string; count: number}[];
+};
+
+function BulletinReview() {
+  const [snapshot, setSnapshot] = useState<BulletinSummary | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch("/darkweb-summary.json", {signal: abort.signal, cache: "no-store"})
+      .then(r => r.ok ? r.json() : null)
+      .then((v: BulletinSummary | null) => {
+        if (abort.signal.aborted || !v || !Array.isArray(v.topics)) return;
+        if (![v.sources, v.pages, v.added, v.stored].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+        if (v.topics.some(t => typeof t.name !== "string" || !Number.isSafeInteger(t.count) || t.count < 0)) return;
+        if (v.topics.reduce((n, t) => n + t.count, 0) === v.stored) setSnapshot(v);
+      }).catch(() => {});
+    return () => abort.abort();
+  }, []);
+  if (!snapshot) return null;
+  return <Panel title="Public bulletin review" className="rt-bulletins"
+    sub={`Checked ${new Date(snapshot.checked).toLocaleString()} · These unverified findings are counted separately from the live feed.`}>
+    <div className="ev-kpis">
+      <div><small>Sources checked</small><b>{snapshot.sources}</b></div>
+      <div><small>Pages received</small><b>{snapshot.pages}</b></div>
+      <div><small>New findings</small><b>{snapshot.added}</b></div>
+      <div><small>Saved findings</small><b>{snapshot.stored}</b></div>
+    </div>
+    <div className="rt-row rt-gap" style={{flexWrap:"wrap"}}>
+      {snapshot.topics.map((topic,i) => <Pill key={i}>{topic.name} · {topic.count}</Pill>)}
+    </div>
+  </Panel>;
+}
+
 function Empty({
   title = "No records in this view",
   text = "Try another time range or connect a collection source.",
@@ -1158,6 +1192,22 @@ export default function IntelligenceConsole() {
       } while (items.length < total);
       return { items };
     };
+    const telegramHistory=async()=>{
+      const items:Record<string,unknown>[]=[];
+      let cursor:number|undefined;
+      do{
+        const page=await get(core+"/api/telegram/collector-history"+(cursor?"?before_id="+cursor:""),"Telegram collector feed");
+        if(!page||controller.signal.aborted)return {items};
+        items.push(...apiRows(page));
+        const after=Number(page.next_id);
+        if(!after)break;
+        if(!Number.isSafeInteger(after)||after<1||(cursor!==undefined&&after>=cursor)){
+          next.errors.push("Telegram collector pagination");break;
+        }
+        cursor=after;
+      }while(!controller.signal.aborted);
+      return {items};
+    };
     Promise.all([
       Promise.all(["telegram","reddit","darkweb","facebook","instagram","x","autodiscovery"].map(collected))
         .then(pages=>pages.some(Boolean) ? {items:pages.flatMap(page=>page?.items ?? [])}: null),
@@ -1165,7 +1215,7 @@ export default function IntelligenceConsole() {
       get(`${core}/api/artifacts`, "Artifacts"),
       get(`${core}/api/layer2/metrics`, "Noise metrics"),
       get(`${core}/api/siem/push-log`, "SIEM log"),
-      get(`${core}/leaks?limit=1000`, "Telegram collector feed"),
+      telegramHistory(),
       ...(["forums", "twitter", "facebook", "instagram"] as Source[]).map((s) =>
         get(
           urls[s].replace(/\/$/, "") +
@@ -1204,7 +1254,7 @@ export default function IntelligenceConsole() {
       next.signals.push(...apiRows(telegram)
         .filter(r => r.pipeline !== "redtraces-core")
         .map((r, i) => normalizeLiveSignal(r, "Telegram", i)));
-      next.signals = [...new Map(next.signals.map(s => [s.id, s])).values()]
+      next.signals = uniqueLiveSignals(next.signals)
         .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
       next.indicators = (iocs?.items || []).map((r: Row) => ({
         id: String(r.stix_id),
@@ -1301,9 +1351,10 @@ export default function IntelligenceConsole() {
               {s.score !== null ? " / 100 · simulated" : ""}
             </dd></>}
             <dt>Forward origin</dt>
-            <dd>{s.forwardedFrom || "Not available in this record"}</dd>
+            <dd>{s.forwardedFrom || (s.forwardHidden?"Origin hidden or unavailable":"No forwarding reference recorded")}</dd>
+            {s.aiRelevance&&<><dt>Local AI relevance</dt><dd>{s.aiRelevance}</dd></>}
           </dl>
-          {s.platform === "Telegram" && <p className="rt-footnote">Telegram records are reserved for source review. AI processing requires a separate permission check.</p>}
+          {s.platform === "Telegram" && <p className="rt-footnote">Local AI checks relevance on configured public broadcasts. A relevance label does not verify the reported incident.</p>}
           {!demo && s.platform !== "Telegram" && !s.platform.startsWith("Dark") && <RelevanceCheck key={s.id} signal={s} endpoint={urls.telegram} />}
           <h3>Extracted observables</h3>
           {s.indicators.length ? (
@@ -1664,16 +1715,16 @@ export default function IntelligenceConsole() {
   else if (!demo && view === "tracing") {
     const telegram = signals.filter(s => s.platform === "Telegram");
     const visible = telegram.filter(s => s.forwardedFrom);
-    content = <Panel title="Observed forwarding metadata" sub="Coverage in the selected period. Only explicit forwarding references are counted.">
+    const hidden = telegram.filter(s=>s.forwardHidden).length;
+    content = <Panel title="Forward tracing" sub="Telegram API records in the selected period. Public preview text without forwarding headers is excluded.">
       <div className="ev-kpis">
         <div><small>Telegram records checked</small><b>{telegram.length.toLocaleString()}</b></div>
-        <div><small>Source labels</small><b>{new Set(telegram.map(s => s.source).filter(Boolean)).size}</b></div>
+        <div><small>Hidden origin</small><b>{hidden}</b></div>
         <div><small>With visible origin</small><b>{visible.length}</b></div>
-        <div><small>Without origin metadata</small><b>{telegram.length - visible.length}</b></div>
+        <div><small>No forwarding reference</small><b>{telegram.length - visible.length - hidden}</b></div>
       </div>
-      {visible.length ? <div className="rt-connection-grid">{visible.map(s=><article className="rt-connection-card" key={s.id}><h3>{s.source}</h3><p>{s.title}</p><p>Visible origin: {s.forwardedFrom}</p><small>Intermediate hops and original author are not established.</small></article>)}</div>
+      {visible.length ? <div className="rt-connection-grid">{visible.map(s=><article className="rt-connection-card" key={s.id}><small>Forwarded from</small><h3>{s.forwardedFrom}</h3><p>Received in {s.source}</p><p>{s.title}</p><small>Intermediate hops and original author are unknown.</small><button type="button" className="rt-btn" onClick={()=>detailSignal(s)}>Inspect forwarded post</button></article>)}</div>
         : <Empty title={telegram.length ? "No visible forwarding origins in these records" : "No Telegram records loaded in this time range"} text="A missing origin does not prove that a post was original. Hidden origins are never inferred." />}
-      {telegram.length > 0 && <button type="button" className="rt-btn" onClick={()=>detailSignal(telegram[0])}>Inspect a source record</button>}
     </Panel>;
   }
   else if (!demo && view === "watchlists")
@@ -2484,7 +2535,7 @@ export default function IntelligenceConsole() {
     const rows = signals.filter((s) => s.platform === p);
     content = (
       <>
-        {view === "darkweb" && <DarkWebClaims />}
+        {view === "darkweb" && <>{!demo && <BulletinReview />}<DarkWebClaims /></>}
         <div className="rt-stats three">
           <Stat label={`${p} signals`} value={rows.length} sub="Loaded live records" icon="pulse" />
           <Stat label="Observed sources" value={new Set(rows.map((s) => s.source)).size} sub="Distinct source identifiers" icon="layers" index={1} />

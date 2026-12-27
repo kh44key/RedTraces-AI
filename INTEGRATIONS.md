@@ -99,6 +99,58 @@ Accepted claims retain a redacted reference locally. Source addresses stay
 out of the published reports. The first setup requires a running
 `redtraces-tor` service and `docker compose up -d redtraces-darkweb`.
 
+### Isolated review of the supplied dark-web module
+
+The reviewed archive stays outside the repository. `scripts/verify_darkweb_module.py`
+uses its standalone parser, gate detection, relevance filter and SQLite writer.
+Run it in the local collector image with the extracted folder mounted read-only
+at `/module`, a private output folder at `/results`, and the script at `/verify.py`.
+Use the existing Compose network so the runner can reach the Tor service. Pass
+the project's approved public landing pages as a JSON array on standard input.
+Run `python -I -B /verify.py` with no inherited API keys or database credentials.
+
+Each run checks one approved HTML landing page per domain. The reader rejects
+redirects, downloads and oversized pages. Only redacted summaries are persisted.
+Directory references are excluded from the findings. The regular project worker
+keeps its own database and collection schedule.
+
+After a successful run, use `python -B scripts/publish_darkweb_summary.py <private-output-folder>`
+from the repository to check the database totals and publish aggregate counts in
+the Dark web tab. Only category names, counts and the run time reach the browser.
+The separate totals may overlap existing records. Findings are unverified leads.
+
+### Telegram qualification and forward tracing
+
+The **Source qualification** tab sends approved public handles to the local
+collector. An assessment checks at most 20 recent posts and leaves membership
+unchanged. The English language filter is heuristic. The default policy needs
+at least five scored posts and at least three posts passing both Social v4
+and the CTI context rules. These matches must represent at least 35% of the
+sample. These are operational thresholds and do not estimate model accuracy.
+
+**Join if qualified** reruns the checks, observes the 20-channel monitoring
+limit and requires a Telegram membership check after a new join. An unavailable
+model, a protected broadcast or a missing confirmation prevents the collector
+from reporting a new monitored membership. A saved check reflects its timestamp.
+Manual administration remains separate. Public-history collection does not
+imply membership.
+
+**Forward tracing** reads paginated collector records alongside the main store.
+It displays a visible channel reference and post number when Telegram provides
+them. Hidden or conflicting references stay unavailable. A forward count or
+missing header cannot establish the original author or intermediate hops.
+
+Run these checks locally without joining a channel or fitting a model.
+
+- `python -B scripts/verify_telegram_ai.py` compares stored evidence and API records.
+- `python -B scripts/verify_social_runtime.py` checks the original corpus fingerprint
+  and replays the original English test texts through the loopback API. The API
+  normalizes raw text once. The script includes abstentions in the denominator
+  and exits nonzero for incomplete coverage. This benchmark does not measure
+  performance on current Telegram traffic.
+- In PowerShell, `Get-Content -Raw tests/telegram_route_check.py | docker compose exec -T telegram python -B -`
+  tests the live classifier with a simulated Telegram client and database.
+
 ### Public Telegram history and optional bot
 
 Use `REDTRACES_TELEGRAM_CHANNELS` in the root local `.env` for approved handles.

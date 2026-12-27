@@ -13,6 +13,8 @@ export type Signal = {
   technique?: string;
   attackCandidates?: { technique_id: string; evidence_excerpt: string; status: string }[];
   forwardedFrom?: string;
+  forwardHidden?: boolean;
+  aiRelevance?: string;
   publishedAt?: string;
   receivedAt?: string;
   observableTypes?: Record<string, string>;

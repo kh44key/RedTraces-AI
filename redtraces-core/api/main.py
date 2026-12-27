@@ -13,7 +13,7 @@ import sqlite3
 import smtplib
 import uuid
 from email.message import EmailMessage
-from urllib.error import URLError
+from urllib.error import URLError, HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 from collections.abc import AsyncIterator
@@ -1066,7 +1066,7 @@ async def false_flag_assessment(payload: FalseFlagAssessmentRequest, _: AptUser 
     })
 
 
-def _request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
+def _request_json(url: str, payload: dict[str, Any] | None = None, timeout: int = 8) -> Any:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = UrlRequest(
         url,
@@ -1074,7 +1074,7 @@ def _request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
         headers={"Content-Type": "application/json"} if data else {},
         method="POST" if data else "GET",
     )
-    with urlopen(request, timeout=8) as response:  # nosec B310: fixed Compose URLs
+    with urlopen(request, timeout=timeout) as response:  # nosec B310: fixed Compose URLs
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -1161,6 +1161,38 @@ async def telegram_accounts() -> list[dict[str, Any]]:
 @app.get("/source-assessments")
 async def telegram_source_assessments() -> Any:
     return await _upstream_json(f"{LEGACY_TELEGRAM_API}/source-assessments")
+
+
+class TelegramAssessment(BaseModel):
+    handle: str = Field(pattern=r"^@?[a-zA-Z0-9_]{5,32}$")
+    join_if_relevant: bool = Field(default=False, strict=True)
+
+
+@app.post("/qualify-channel")
+async def telegram_qualification(payload: TelegramAssessment) -> Any:
+    try:
+        return await asyncio.to_thread(
+            _request_json, f"{LEGACY_TELEGRAM_API}/qualify-channel", payload.model_dump(), 160
+        )
+    except HTTPError as exc:
+        code = exc.code if exc.code in (400, 403, 409, 422, 429) else 502
+        raise HTTPException(code, "Channel assessment could not complete") from exc
+    except (URLError, TimeoutError, ValueError, OSError) as exc:
+        raise HTTPException(502, "Telegram assessment unavailable") from exc
+
+
+@app.get("/api/telegram/collector-history")
+async def telegram_collector_history(before_id: int | None = Query(None, gt=0)) -> Any:
+    # The PostgreSQL records arrive through /api/messages. Keep this cursor independent.
+    page = f"{LEGACY_TELEGRAM_API}/leaks?limit=500"
+    if before_id is not None:
+        page += f"&before_id={before_id}"
+    rows = await _upstream_json(page)
+    if not isinstance(rows, list) or (
+        before_id is not None and any(row["id"] >= before_id for row in rows)
+    ):
+        raise HTTPException(502, "Collector cursor did not advance")
+    return {"items": rows, "next_id": rows[-1]["id"] if len(rows) == 500 else None}
 
 
 @app.post("/add-channel")

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apiRows, normalizeLiveSignal, indicatorsFromSignals, canonicalPlatform } from '../app/live-data.ts';
+import { apiRows, normalizeLiveSignal, indicatorsFromSignals, canonicalPlatform, uniqueLiveSignals } from '../app/live-data.ts';
 import { filterPeriod } from '../app/intelligence-data.ts';
 test('supports real collector response envelopes, rejecting malformed rows',()=>{
   assert.deepEqual(apiRows({items:[null,{id:1}]}),[{id:1}]);
@@ -13,6 +13,23 @@ test('normalizes SQL UTC timestamps, JSON fields and source metadata without inv
   assert.equal(s.source,'research');assert.equal(s.score,null);
   assert.deepEqual(s.indicators,['CVE-2026-12345','test.example']);
   assert.equal(s.forwardedFrom,'Telegram channel 123 / post 2');
+});
+test('Telegram hidden or malformed headers never yield an inferred source',()=>{
+  for (const forward_origin of [undefined,{status:"hidden_or_unavailable",channel_id:201},{channel_id:-5},{channel_id:"name"}]) {
+    const row=normalizeLiveSignal({metadata:{forwards:999,forward_origin}},'Telegram',0);
+    assert.equal(row.forwardedFrom,undefined);
+    assert.equal(row.forwardHidden,forward_origin?.status==="hidden_or_unavailable");
+  }
+});
+test('the same post from two stores keeps its visible forward evidence and its AI label',()=>{
+  const primary=normalizeLiveSignal({source:"@TESTnews",id:"database-row",metadata:{message_id:42,forward_origin:{channel_id:201,message_id:1}}},"Telegram",0);
+  const legacy=normalizeLiveSignal({channel:"testnews",message_id:42,metadata:{ai_relevance:{profile:"v4",label:"relevant"}}},"Telegram",1);
+  const combined=uniqueLiveSignals([primary,legacy]);
+  assert.equal(combined.length,1);
+  assert.equal(combined[0].forwardedFrom,"Telegram channel 201 / post 1");
+  assert.equal(combined[0].aiRelevance,"CTI relevant");
+  assert.equal(uniqueLiveSignals([primary,{...legacy,forwardHidden:true}])[0].forwardedFrom,undefined);
+  assert.equal(uniqueLiveSignals([primary,{...legacy,forwardedFrom:"Telegram channel 202"}])[0].forwardedFrom,undefined);
 });
 test('counts distinct message sightings without duplicating store records or inventing confidence',()=>{
   const s=normalizeLiveSignal({channel:'research',text:'news',metadata:{iocs:{Domain:['test.example','test.example']}}},'Telegram',0);

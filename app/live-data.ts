@@ -48,8 +48,12 @@ export function normalizeLiveSignal(r: Row, platform: string, index: number): Si
   }
   for (const value of strings(r.detected_domains)) types[value] ??= "Domain";
   const forward = metadata.forward_origin as Row | undefined;
+  const hidden = forward?.status === "hidden_or_unavailable";
+  const channel = !hidden && /^[1-9]\d*$/.test(String(forward?.channel_id)) ? String(forward?.channel_id) : "";
+  const post = /^[1-9]\d*$/.test(String(forward?.message_id)) ? String(forward?.message_id) : "";
+  const prediction = metadata.ai_relevance as Row | undefined;
   return {
-    id: `${platform}-${source}-${String(r.message_id ?? r.tweet_id ?? r.post_id ?? r.id ?? index)}`,
+    id: `${platform}-${source}-${String(r.message_id ?? (platform === "Telegram" ? metadata.message_id : undefined) ?? r.tweet_id ?? r.post_id ?? r.id ?? index)}`,
     title: String(r.title ?? r.page_title ?? text ?? "Collected post").slice(0, 110),
     text, source, platform, date: utcDate,
     publishedAt: String(r.posted_at ?? r.message_date ?? r.created_at ?? r.timestamp ?? r.date ?? ""),
@@ -59,8 +63,34 @@ export function normalizeLiveSignal(r: Row, platform: string, index: number): Si
     indicators: [...new Set([...strings(metadata.iocs), ...strings(r.iocs), ...strings(r.detected_domains)])],
     observableTypes: types,
     attackCandidates: Array.isArray(r.attack_candidates) ? r.attack_candidates.filter((x): x is { technique_id: string; evidence_excerpt: string; status: string } => !!x && typeof x === "object" && typeof (x as Row).technique_id === "string") : [],
-    forwardedFrom: forward?.channel_id ? `Telegram channel ${String(forward.channel_id)}${forward.message_id ? ` / post ${forward.message_id}` : ""}` : undefined,
+    forwardedFrom: channel ? `Telegram channel ${channel}${post ? ` / post ${post}` : ""}` : undefined,
+    forwardHidden: hidden,
+    aiRelevance: prediction?.profile==="v4" ? ({relevant:"CTI relevant",low_relevance:"Low relevance",not_evaluated:"Not evaluated",unavailable:"Unavailable"} as Record<string,string>)[String(prediction.label)] : undefined,
   };
+}
+
+// A Telegram post can arrive through both collectors. Keep one sighting and its evidence.
+export function uniqueLiveSignals(rows: Signal[]): Signal[] {
+  const byId = new Map<string, Signal>();
+  for (const row of rows) {
+    const old = byId.get(row.id);
+    if (!old || row.platform !== "Telegram") {
+      byId.set(row.id, row);
+      continue;
+    }
+    const conflict = old.forwardedFrom && row.forwardedFrom && old.forwardedFrom !== row.forwardedFrom;
+    const withheld = Boolean(conflict || old.forwardHidden || row.forwardHidden);
+    byId.set(row.id, {
+      ...row, text: row.text || old.text, title: row.title || old.title,
+      forwardedFrom: withheld ? undefined : row.forwardedFrom || old.forwardedFrom,
+      forwardHidden: withheld,
+      aiRelevance: row.aiRelevance || old.aiRelevance,
+      indicators: [...new Set([...old.indicators, ...row.indicators])],
+      observableTypes: {...old.observableTypes, ...row.observableTypes},
+      attackCandidates: row.attackCandidates?.length ? row.attackCandidates : old.attackCandidates,
+    });
+  }
+  return Array.from(byId.values());
 }
 
 export function indicatorsFromSignals(signals: Signal[], stored: Indicator[]): Indicator[] {

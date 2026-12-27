@@ -24,7 +24,6 @@
 .si-split i{width:8px;height:8px;border-radius:50%;background:#aaa}
 .si-split span{color:#cac8d2;text-align:right}
 .rt-main .si-breakdown p,.rt-main .si-ai p{font-size:13px;line-height:1.6;margin:11px 0;color:#c6c5cc}
-.si-metric{font-size:12px;font-weight:600;color:#ffacb5}
 .rt-main .si-ai textarea{display:block;background:#0e0f13;font-size:14px;resize:vertical;min-height:91px;line-height:1.5;border-radius:12px;padding:12px;width:100%;border:1px solid #383941}
 .si-ai output:not(:empty){display:block;margin-top:10px;padding:9px 12px;border-radius:9px;background:#2f2029;font-size:13px;color:#ffb2bc}
 .rt-main .si-mix .ax-scroll{margin-top:20px}

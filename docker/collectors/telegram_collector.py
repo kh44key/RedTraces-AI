@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from mysql.connector import pooling
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from pkcert_config import mysql_config, get_secret
 from telethon import TelegramClient, connection, events
 from telethon.errors import (
@@ -23,7 +23,11 @@ from telethon.errors import (
     UsernameInvalidError,
     UsernameNotOccupiedError,
 )
-from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.functions.channels import JoinChannelRequest, GetParticipantRequest
+from telethon.errors import UserNotParticipantError
+from telegram_decisions import allowed_handles, classify_sample, verify_or_join, predict
+from telegram_forward import forward_evidence
+import httpx
 from telethon.tl.functions.messages import ImportChatInviteRequest
 from telegram_intelligence import relevant as cti_relevant, extract as extract_observables
 
@@ -290,24 +294,49 @@ def clean_row_json(row):
     row.setdefault("severity", "unknown")
     evidence = row.get("evidence") or {}
     if isinstance(evidence, str):
-        try: evidence = json.loads(evidence)
-        except ValueError: evidence = {}
-    row["metadata"] = {"iocs": extract_observables(row.get("text", "")),
-                       "classification": "CTI-relevant; requires analyst verification",
-                       "forward_origin": evidence.get("forward_origin")}
+        try:
+            evidence = json.loads(evidence)
+        except ValueError:
+            evidence = {}
+    row["metadata"] = {
+        "iocs": extract_observables(row.get("text", "")),
+        "classification": "CTI-relevant; requires analyst verification",
+        "forward_origin": evidence.get("forward_origin"),
+        "ai_relevance": evidence.get("ai_relevance"),
+    }
     return row
 
 
-def forward_evidence(message):
-    header = getattr(message, "fwd_from", None)
-    if not header:
-        return {}
-    origin = getattr(getattr(header, "from_id", None), "channel_id", None)
-    return {"forward_origin": {"channel_id": str(origin) if origin else None,
-            "message_id": getattr(header, "channel_post", None),
-            "date": str(getattr(header, "date", "")),
-            "status": "visible_metadata" if origin else "hidden_or_unavailable",
-            "complete_chain_known": False}}
+async def verified_member(session, entity):
+    try:
+        answer = await session(GetParticipantRequest(entity, "me"))
+        participant = answer.participant
+        return type(participant).__name__ in {
+            "ChannelParticipant",
+            "ChannelParticipantSelf",
+            "ChannelParticipantAdmin",
+            "ChannelParticipantCreator",
+        } and not getattr(participant, "left", False)
+    except UserNotParticipantError:
+        return False
+
+
+def remember_public_channel(entity):
+    handle = entity.username.lower()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """INSERT INTO watched_channels (channel_id,title,handle,added_at)
+            VALUES (%s,%s,%s,%s) ON DUPLICATE KEY UPDATE handle=VALUES(handle),title=VALUES(title)""",
+            (str(entity.id), entity.title, handle, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+    if handle not in {h.lower() for h in CHANNELS_TO_WATCH}:
+        CHANNELS_TO_WATCH.append(handle)
 
 
 # =========================================================================
@@ -423,6 +452,16 @@ async def incoming_message_handler(event):
             "evidence": forward_evidence(event.message),
         }
 
+        if (
+            handle in allowed_handles(os.getenv("REDTRACES_TELEGRAM_CHANNELS", ""))
+            and getattr(chat, "broadcast", False)
+            and not getattr(chat, "noforwards", False)
+        ):
+            async with httpx.AsyncClient(
+                timeout=15, trust_env=False, follow_redirects=False
+            ) as local:
+                label = await predict(local, raw_text)
+            record["evidence"]["ai_relevance"] = {"profile": "v4", "label": label}
         # Channel names and raw text must stay out of operational logs.
         save_matched_leak(record)
 
@@ -436,7 +475,7 @@ class AddChannelRequest(BaseModel):
 
 class QualifyRequest(BaseModel):
     handle: str
-    join_if_relevant: bool = False
+    join_if_relevant: StrictBool = False
 
 
 qualification_lock = asyncio.Lock()
@@ -455,53 +494,92 @@ async def source_assessments():
 
 @app.post("/qualify-channel")
 async def qualify_channel(req: QualifyRequest):
-    """Sample 20 public posts, then optionally join and import up to 60 recent posts."""
+    """Assess an approved public broadcast. A join requires a separate explicit flag."""
     handle = req.handle.strip().lstrip("@")
     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", handle):
         raise HTTPException(422, "Use a public channel handle.")
     if collector_state["status"] != "online":
         raise HTTPException(409, "An authenticated Telegram session is required.")
+    if handle.lower() not in allowed_handles(os.getenv("REDTRACES_TELEGRAM_CHANNELS", "")):
+        raise HTTPException(403, "Only configured public broadcasts can be assessed.")
     if qualification_lock.locked():
         raise HTTPException(409, "Another source assessment is running. Retry later.")
     async with qualification_lock:
         try:
             entity = await client.get_entity(handle)
             if not getattr(entity, "broadcast", False) or not getattr(entity, "username", None):
-                raise HTTPException(422, "Only public broadcast channels are supported by automatic qualification.")
-            posts = [m async for m in client.iter_messages(entity, limit=20) if m.raw_text]
-            matches = [m for m in posts if analyze_text(m.raw_text)[0]]
-            ratio = len(matches) / max(len(posts), 1)
-            qualified = len(posts) >= 5 and len(matches) >= 3 and ratio >= 0.35
-            result = {"name": handle, "platform": "Telegram", "posts": len(posts), "relevant": len(matches),
-                      "score": round(ratio * 100), "state": "Qualified" if qualified else "Not retained",
-                      "reason": "Recent post content evaluated with CTI context rules; not a maliciousness verdict.",
-                      "assessed_at": datetime.now(timezone.utc).isoformat(), "imported": 0,
-                      "samples": [{"message_id": m.id, "url": f"https://t.me/{handle}/{m.id}", "text": m.raw_text[:280]} for m in matches[:3]]}
-            if qualified and req.join_if_relevant:
-                if len(CHANNELS_TO_WATCH) >= 20 and handle.lower() not in [h.lower() for h in CHANNELS_TO_WATCH]:
-                    raise HTTPException(409, "The configured monitoring limit of 20 channels is reached.")
-                await add_channel(AddChannelRequest(link=handle))
-                result["state"] = "Monitoring"
-                async for message in client.iter_messages(entity, limit=60):
-                    accepted, domains, entities = analyze_text(message.raw_text)
-                    if not accepted:
-                        continue
-                    inserted = save_matched_leak({"channel": handle, "message_id": message.id,
-                        "detected_domains": domains, "detected_entities": entities, "text": message.raw_text,
-                        "message_date": message.date, "processed_at": datetime.now(timezone.utc),
-                        "evidence": forward_evidence(message)})
+                raise HTTPException(
+                    422, "Only public broadcast channels are supported by automatic qualification."
+                )
+            if entity.username.lower() != handle.lower() or getattr(entity, "noforwards", False):
+                raise HTTPException(422, "This broadcast is protected or its handle has changed.")
+            handle = handle.lower()
+            session = client
+            posts = [
+                m
+                async for m in session.iter_messages(entity, limit=20)
+                if (m.raw_text or "").strip()
+            ]
+            result, matches = await classify_sample(posts, analyze_text)
+            result.update(
+                name=handle,
+                platform="Telegram",
+                assessed_at=datetime.now(timezone.utc).isoformat(),
+                imported=0,
+            )
+            tracked = handle in {h.lower() for h in CHANNELS_TO_WATCH}
+
+            async def join():
+                try:
+                    await session(JoinChannelRequest(entity))
+                except UserAlreadyParticipantError:
+                    pass
+
+            retain = await verify_or_join(
+                result,
+                req.join_if_relevant,
+                tracked,
+                len(CHANNELS_TO_WATCH) < 20,
+                lambda: verified_member(session, entity),
+                join,
+            )
+            if retain:
+                remember_public_channel(entity)
+                result.update(state="Monitoring", tracked=True, membership="Verified member")
+                # Store only the posts that actually passed both checks in this sample.
+                for message in matches:
+                    _, domains, entities = analyze_text(message.raw_text)
+                    evidence = forward_evidence(message)
+                    evidence["ai_relevance"] = {"profile": "v4", "label": "relevant"}
+                    inserted = save_matched_leak(
+                        {
+                            "channel": handle,
+                            "message_id": message.id,
+                            "detected_domains": domains,
+                            "detected_entities": entities,
+                            "text": message.raw_text,
+                            "message_date": message.date,
+                            "processed_at": datetime.now(timezone.utc),
+                            "evidence": evidence,
+                        }
+                    )
                     result["imported"] += int(inserted)
             conn = get_db_connection()
             cursor = conn.cursor()
             try:
-                cursor.execute("INSERT INTO source_assessments (handle,assessed_at,result) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE assessed_at=VALUES(assessed_at),result=VALUES(result)",
-                               (handle, result["assessed_at"], json.dumps(result)))
+                cursor.execute(
+                    "INSERT INTO source_assessments (handle,assessed_at,result) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE assessed_at=VALUES(assessed_at),result=VALUES(result)",
+                    (handle, result["assessed_at"], json.dumps(result)),
+                )
                 conn.commit()
             finally:
-                cursor.close(); conn.close()
+                cursor.close()
+                conn.close()
             return result
         except FloodWaitError as e:
-            raise HTTPException(429, f"Telegram requested a wait of {e.seconds} seconds; stop and retry later.")
+            raise HTTPException(
+                429, f"Telegram requested a wait of {e.seconds} seconds; stop and retry later."
+            )
         except HTTPException:
             raise
         except Exception as e:
@@ -668,12 +746,19 @@ async def get_channels():
 
 
 @app.get("/leaks")
-async def list_leaks(limit: int = 1000):
+async def list_leaks(
+    limit: int = Query(1000, ge=1, le=5000), before_id: int | None = Query(None, gt=0)
+):
     """Retrieve leaks stored in MySQL."""
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM leaks ORDER BY id DESC LIMIT %s", (limit,))
+        if before_id is None:
+            cursor.execute("SELECT * FROM leaks ORDER BY id DESC LIMIT %s", (limit,))
+        else:
+            cursor.execute(
+                "SELECT * FROM leaks WHERE id < %s ORDER BY id DESC LIMIT %s", (before_id, limit)
+            )
         rows = cursor.fetchall()
         rows = [clean_row_json(r) for r in rows]
         cursor.close()

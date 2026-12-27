@@ -40,7 +40,9 @@ with sync_playwright() as p:
  pg.locator('.si-ai textarea').fill('Our staff attended a summer picnic on the weekend.')
  pg.locator('.si-tools button').first.click()
  pg.locator('.si-ai output').filter(has_text='Low relevance').wait_for(timeout=26000)
- assert '84.94%' in pg.locator('.si-metric').inner_text()
+ assert pg.locator('.si-metric').count()==0
+ assert '84.94%' not in pg.locator('.si-ai').inner_text()
+ assert '2,550 test records' not in pg.locator('.si-ai').inner_text()
  print('Local AI positive and negative decisions verified')
 
  pg.emulate_media(reduced_motion="reduce")
@@ -104,6 +106,32 @@ with sync_playwright() as p:
      assert sum(r['name'].startswith('v11 ') for r in snap['results'])==9
      assert all(r['n']==2215 and r['coverage']==1 for r in snap['results'])
     print('export verified',i)
+   if tab=='qualification':
+    cards=pg.locator('[data-assessment="ai"]')
+    cards.first.wait_for(timeout=25000)
+    assert pg.get_by_label("Approved public handle").is_visible()
+    verified=cards.filter(has_text="Verified member").count()
+    assert verified>=2
+    print('Verified memberships displayed',verified)
+   if tab=='tracing':
+    buttons=pg.get_by_role("button",name="Inspect forwarded post",exact=True)
+    buttons.first.wait_for(timeout=25000)
+    total,hidden,visible,other=[int(x.replace(',','')) for x in pg.locator('.ev-kpis b').all_inner_texts()]
+    assert total==hidden+visible+other and visible==buttons.count() and visible>0
+    origin=pg.locator('.rt-connection-card h3').first.inner_text()
+    buttons.first.click()
+    pg.get_by_role("dialog").get_by_text(origin,exact=True).wait_for()
+    pg.keyboard.press("Escape")
+    pg.get_by_role("dialog").wait_for(state="hidden")
+    print('Forward detail verified, total / hidden / visible / other',total,hidden,visible,other)
+   if tab=='darkweb' and Path('outputs/dashboard-static/darkweb-summary.json').exists():
+    import json
+    summary=json.loads(Path('outputs/dashboard-static/darkweb-summary.json').read_text())
+    panel=pg.locator('.rt-bulletins')
+    panel.wait_for()
+    assert [int(x) for x in panel.locator('.ev-kpis b').all_inner_texts()]==[summary[k] for k in ('sources','pages','added','stored')]
+    assert all(topic['name'] in panel.inner_text() for topic in summary['topics'])
+    print('Isolated module counts verified',summary['stored'])
    if tab=='telegram':
     search=pg.get_by_role('searchbox',name='Find a security keyword')
     search.fill('NADRA')

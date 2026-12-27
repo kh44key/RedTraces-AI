@@ -100,18 +100,7 @@ export function LocalAnalyzer(){
  const [text,edit]=useState("");
  const [result,setResult]=useState("");
  const [busy,setBusy]=useState(false);
- const [test,setTest]=useState<{accuracy:number;rows:number}|null>(null);
  const endpoint="http://127.0.0.1:8200/api/ai/";
- useEffect(()=>{
-   const ctrl=new AbortController();
-   fetch(endpoint+"status",{signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(7000)])})
-    .then(r=>r.ok?r.json():null).then(r=>{
-      const info=r?.v4;
-      if(info?.available && Number.isFinite(info.test_accuracy) && info.test_rows>0)
-        setTest({accuracy:info.test_accuracy,rows:info.test_rows});
-    }).catch(()=>{});
-   return ()=>ctrl.abort();
- },[]);
  const run=async()=>{
    if(!text.trim()||busy)return;
    setBusy(true);setResult("");
@@ -128,7 +117,7 @@ export function LocalAnalyzer(){
  };
  return <section id="local-analyzer" className="ax-block si-ai">
    <div className="ax-titlebar"><div><small>ON-DEVICE AI · ENGLISH</small><h2>Threat relevance</h2></div>
-   {test&&<span className="si-metric">Social v4 · {(test.accuracy*100).toFixed(2)}% test accuracy<br/>{n(test.rows)} test records</span>}</div>
+   </div>
    <p>Check a public post with the local SecureBERT ensemble. This estimates cybersecurity relevance. An analyst verifies the claim.</p>
    <textarea aria-label="Public post to classify" maxLength={4000} disabled={busy} value={text} onChange={e=>{edit(e.target.value);setResult("")}} placeholder="Paste an English public post…"/>
    <div className="si-tools"><button onClick={run} disabled={!text.trim()||busy}>{busy?"Analyzing…":"Analyze post ↗"}</button>

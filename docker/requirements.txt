@@ -6,6 +6,7 @@ https://files.pythonhosted.org/packages/23/1d/8c2c6672094b538f4881f7714e5332fdcd
 twscrape==0.17.0
 instaloader==4.15.3
 requests==2.34.2
+httpx>=0.27,<1
 
 
 telethon==1.40.0

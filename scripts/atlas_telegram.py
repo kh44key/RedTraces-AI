@@ -9,7 +9,7 @@ from atlas_snapshot import channel_list
 def local(route, body=None):
     url='http://127.0.0.1:8101/'+route
     req=urllib.request.Request(url,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-    with urllib.request.urlopen(req,timeout=60) as r:
+    with urllib.request.urlopen(req,timeout=175) as r:
         return json.load(r)
 
 def run(refresh=False):

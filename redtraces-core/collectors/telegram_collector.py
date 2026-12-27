@@ -27,6 +27,7 @@ from telethon.tl.types import Channel, PeerChannel
 from common.cti import cti_keywords, env_flag, matches_cti_keywords
 from common.db import AsyncSessionFactory, engine, init_db
 from common.ioc import enrich_metadata
+from common.telegram_forward import forward_evidence
 from common.models import CollectedMessage
 from common.noise import evaluate_message
 
@@ -292,6 +293,7 @@ async def collect_message(message: Any, source: str) -> bool:
                     "message_id": message.id,
                     "views": message.views,
                     "forwards": message.forwards,
+                    **forward_evidence(message),
                     "noise": noise.metadata(),
                 },
                 message.raw_text,
