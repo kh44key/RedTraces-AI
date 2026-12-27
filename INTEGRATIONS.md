@@ -128,12 +128,58 @@ at least five scored posts and at least three posts passing both Social v4
 and the CTI context rules. These matches must represent at least 35% of the
 sample. These are operational thresholds and do not estimate model accuracy.
 
-**Join if qualified** reruns the checks, observes the 20-channel monitoring
-limit and requires a Telegram membership check after a new join. An unavailable
+**Join if qualified** reruns the checks and requires a Telegram membership
+check after a new join. Set `REDTRACES_TELEGRAM_MAX_CHANNELS=500` in the
+local root `.env` to enable 500 project monitoring slots. Without this setting
+the default remains 20. The ceiling does not change Telegram account limits
+or the sample of up to 20 recent posts. An unavailable
 model, a protected broadcast or a missing confirmation prevents the collector
 from reporting a new monitored membership. A saved check reflects its timestamp.
 Manual administration remains separate. Public-history collection does not
 imply membership.
+
+#### Resumable public channel review
+
+Run the following from the project root in a local Python environment with the
+project dependencies. Each worker runs separately. Use the same private folders
+on restart. Only one worker can own a given review checkpoint. Start the normal
+history reader and progress writer in the next section to keep totals current.
+
+```powershell
+docker compose up -d --no-deps telegram
+python -B scripts/telegram_channel_review.py private/channel-review
+python -B scripts/telegram_member_history.py private --goal 50000
+```
+
+The review defaults to assessment only. For an authorized membership run use
+`--join-qualified` on the review command. The worker rechecks eligible posts
+before requesting a join, spaces new memberships by at least a minute and obeys
+Telegram wait instructions. The source list contains approved public usernames.
+Invitations, protected broadcasts and groups are excluded. A worker pause after
+an account restriction requires operator review. Never remove the pause to
+evade an active limit.
+
+The member history worker asks the existing Telegram service for one older page
+at a time using the ignored `private/telegram-bulletins` directory. Only watched,
+qualified public broadcasts with verified membership can supply history. The
+collector filters and redacts posts before writing the response. Both readers
+use the same SQLite post identity and the SQL counts are reconciled by public
+channel and message number. A post can appear in both stores and counts once.
+The target applies to the combined post count. The public reader separately
+has its own history limit. Workers can still receive new posts after the target.
+
+#### Analyst walkthrough
+
+1. In **Threat relevance**, select **Try example** and then **Analyze post**.
+   Repeat with **Routine example**. A score of at least 0.53 marks a post relevant.
+   This is an uncalibrated relevance score.
+2. In **Source qualification**, enable **Presentation mode** before screen sharing.
+   Select **New joins** and expand **Show AI decisions**. For a full sample,
+   seven of twenty posts must pass both checks. Compare with **Not qualified**.
+   Handles and membership controls are hidden in this view only.
+3. Use **Verified members** to distinguish previously monitored channels from new
+   joins. Previously saved assessments do not have per-post scores until rechecked.
+4. **Forward tracing** shows real content. Open it only with an authorized analyst.
 
 **Forward tracing** reads paginated collector records alongside the main store.
 It displays a visible channel reference and post number when Telegram provides

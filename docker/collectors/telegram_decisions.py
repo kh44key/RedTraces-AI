@@ -14,10 +14,21 @@ ENGLISH = re.compile(
 )
 
 
+def monitored_limit(value):
+    """A project ceiling, independent of the platform's membership limit."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 20
+    return min(500, max(0, number))
+
+
 def allowed_handles(config):
     result = set()
     for raw in config.split(","):
-        m = re.fullmatch(r"(?:(?:https?://)?t\.me/|@)?([A-Za-z0-9_]{5,32})/?", raw.strip(), re.IGNORECASE)
+        m = re.fullmatch(
+            r"(?:(?:https?://)?t\.me/|@)?([A-Za-z0-9_]{5,32})/?", raw.strip(), re.IGNORECASE
+        )
         if m:
             result.add(m[1].lower())
     return result
@@ -33,7 +44,7 @@ def english_candidate(text):
     )
 
 
-async def predict(session, text):
+async def predict(session, text, evidence=None):
     if not english_candidate(text):
         return "not_evaluated"
     try:
@@ -54,6 +65,8 @@ async def predict(session, text):
             or (score >= 0) != (label == "relevant")
         ):
             return "unavailable"
+        if evidence is not None and result.get("threshold") == 0.53:
+            evidence["margin"] = round(score, 5)
         return label
     except (ValueError, TypeError, httpx.HTTPError):
         return "unavailable"
@@ -95,14 +108,19 @@ def summarize(votes):
 
 async def classify_sample(posts, rule):
     votes = []
+    evidence = []
     async with httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False) as local:
-        for post in posts:
-            label = await predict(local, post.raw_text)
-            votes.append((rule(post.raw_text)[0], label))
-            if label == "unavailable":
-                votes.extend((rule(p.raw_text)[0], "not_evaluated") for p in posts[len(votes) :])
-                break
+        unavailable = False
+        for index, post in enumerate(posts, 1):
+            context = bool(rule(post.raw_text)[0])
+            item = {"number": index, "context": context}
+            label = "not_evaluated" if unavailable else await predict(local, post.raw_text, item)
+            unavailable = unavailable or label == "unavailable"
+            item.update(label=label, passed=context and label == "relevant")
+            evidence.append(item)
+            votes.append((context, label))
     result = summarize(votes)
+    result["decisions"] = evidence
     matches = [p for p, (hit, label) in zip(posts, votes) if hit and label == "relevant"]
     return result, matches
 

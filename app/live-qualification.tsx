@@ -1,15 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import { apiRows } from "./live-data";
-type Assessment = {
-  name:string;state:string;assessed_at:string;imported:number;reason:string;
-  policy?:string;model?:string;posts:number;relevant:number;score:number;evaluated?:number;
-  ai_relevant?:number;rule_relevant?:number;member_verified?:boolean;tracked?:boolean;
-  joined_now?:boolean;membership?:string;qualified?:boolean;
-};
+import { ReviewCards, ReviewSnapshot, type ChannelAudit as Assessment } from "./channel-review";
 export default function LiveQualification({base}:{base:string}) {
   const [rows,setRows]=useState<Assessment[]>([]);
   const [online,setOnline]=useState(false);
+  const [present,setPresent]=useState(false);
   const [handle,setHandle]=useState("");
   const [pending,setPending]=useState(false);
   const [feedback,setFeedback]=useState("");
@@ -30,7 +26,7 @@ export default function LiveQualification({base}:{base:string}) {
       } catch {if(!controller.signal.aborted)setState("Source assessments are unavailable.");}
     };
     void update();
-    const timer=setInterval(()=>{if(!document.hidden)void update()},60000);
+    const timer=setInterval(()=>{if(!document.hidden)void update()},20000);
     return()=>{controller.abort();clearInterval(timer)};
   },[root]);
   const check=async(name:string,join=false)=>{
@@ -55,26 +51,15 @@ export default function LiveQualification({base}:{base:string}) {
   return <section className="rt-panel rt-live-qualification">
     <div className="rt-connection-intro"><div><span className="rt-eyebrow">LOCAL AI · TELEGRAM · {online?"Live session":"Saved checks"}</span>
       <h2>Channel relevance</h2><p>The model reviews up to 20 posts from an approved public channel. At least five English posts must be scored. At least three posts and 35% of the full sample must pass both AI and CTI rules.</p>
-      <form className="si-tools" onSubmit={e=>{e.preventDefault();void check(handle)}}>
+      {!present&&<form className="si-tools" onSubmit={e=>{e.preventDefault();void check(handle)}}>
         <input aria-label="Approved public handle" placeholder="@channel" value={handle} disabled={pending} maxLength={33} onChange={e=>setHandle(e.target.value)}/>
         <button className="rt-btn" type="submit" disabled={pending||!/^@?[a-zA-Z0-9_]{5,32}$/.test(handle.trim())}>Assess channel</button>
-      </form>
-      <p role="status">{feedback||state||"Assessment alone leaves membership unchanged."}</p></div>
+      </form>}
+      <p role="status">{present?"Presentation mode hides handles and membership controls.":feedback||state||"Assessment alone leaves membership unchanged."}</p></div>
       <img src="/images/evidence-prisms.jpg" alt="" width="1200" height="600" loading="lazy" /></div>
-    <div className="rt-connection-grid">{modelRows.map(r=><article data-assessment="ai" className="rt-connection-card" key={r.name}>
-      <div className="rt-connection-heading"><h3>@{r.name}</h3><span>{r.state==="Monitoring"&&!online?"Qualified":r.state}</span></div>
-      <dl>
-        <div><dt>AI relevant / scored</dt><dd>{r.ai_relevant} / {r.evaluated}</dd></div>
-        <div><dt>Passed both checks</dt><dd>{r.relevant} / {r.posts}</dd></div>
-        <div><dt>Membership at last check</dt><dd>{r.membership}</dd></div>
-        <div><dt>New posts imported</dt><dd>{r.imported}</dd></div>
-      </dl>
-      <p>{r.reason}</p><small>Checked {new Date(r.assessed_at).toLocaleString()}</small>
-      <div className="si-tools">
-        <button className="rt-btn" type="button" disabled={pending} onClick={()=>void check(r.name)}>Recheck</button>
-        {r.qualified&&<button className="rt-btn" type="button" disabled={pending} onClick={()=>void check(r.name,true)}>{r.member_verified?"Refresh monitoring":"Join if qualified"}</button>}
-      </div></article>)}</div>
-    {previous.length>0&&<details><summary>Earlier rule-based checks ({previous.length})</summary>
+    <ReviewSnapshot/>
+    <ReviewCards rows={modelRows} online={online} pending={pending} check={check} present={present} setPresent={setPresent}/>
+    {!present&&previous.length>0&&<details><summary>Earlier rule-based checks ({previous.length})</summary>
       <div className="rt-connection-grid">{previous.map(r=><article className="rt-connection-card" key={r.name}>
         <h3>@{r.name}</h3><p>{r.relevant} of {r.posts} posts matched the rules.</p>
         <small>Membership unverified · {new Date(r.assessed_at).toLocaleString()}</small>

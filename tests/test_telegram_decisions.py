@@ -10,11 +10,25 @@ if __file__ != "<stdin>":
     root = Path(__file__).resolve().parents[1]
     sys.path[:0] = [str(root / "docker/collectors"), str(root / "redtraces-core/common")]
 
-from telegram_decisions import allowed_handles, predict, summarize, verify_or_join
+from telegram_decisions import (
+    allowed_handles,
+    monitored_limit,
+    predict,
+    summarize,
+    verify_or_join,
+)
 from telegram_forward import forward_evidence
 
 
 class PolicyTests(unittest.TestCase):
+    def test_monitor_ceiling_is_separate_from_sample_size(self):
+        self.assertEqual(monitored_limit("500"), 500)
+        self.assertEqual(monitored_limit("501"), 500)
+        self.assertEqual(monitored_limit("40"), 40)
+        self.assertEqual(monitored_limit("0"), 0)
+        self.assertEqual(monitored_limit(None), 20)
+        self.assertEqual(monitored_limit("invalid"), 20)
+
     def test_allowlist(self):
         config = (
             "@CTInews,https://t.me/ctinews,not a handle,example.invalid,abc,+invite,t.me/+hidden"

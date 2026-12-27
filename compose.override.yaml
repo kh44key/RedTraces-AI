@@ -3,10 +3,15 @@ services:
   telegram:
     environment:
       REDTRACES_TELEGRAM_CHANNELS: ${REDTRACES_TELEGRAM_CHANNELS:-}
+      REDTRACES_TELEGRAM_MAX_CHANNELS: ${REDTRACES_TELEGRAM_MAX_CHANNELS:-20}
     volumes:
       - ./docker/collectors/telegram_collector.py:/app/telegram_collector.py:ro
       - ./docker/collectors/telegram_decisions.py:/app/telegram_decisions.py:ro
       - ./redtraces-core/common/telegram_forward.py:/app/telegram_forward.py:ro
+      - ./docker/collectors/telegram_bulletins.py:/app/telegram_bulletins.py:ro
+      - ./scripts/telegram_clean.py:/app/telegram_clean.py:ro
+      - ./scripts/security_topics.py:/app/security_topics.py:ro
+      - ./private/telegram-bulletins:/opt/telegram-bulletins
   redtraces-telegram:
     volumes:
       - ./redtraces-core/collectors/telegram_collector.py:/app/collectors/telegram_collector.py:ro

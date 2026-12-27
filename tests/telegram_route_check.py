@@ -101,6 +101,42 @@ async def run():
                 and result["state"] == "Monitoring"
             )
             assert result["imported"] == tg.save_matched_leak.call_count == 5
+            assert len(result["decisions"]) == 5
+            assert all(
+                set(v) == {"number", "context", "label", "passed", "margin"}
+                and v["passed"]
+                and v["margin"] >= 0
+                for v in result["decisions"]
+            )
+            with patch.object(tg, "MONITOR_LIMIT", 500):
+                tg.CHANNELS_TO_WATCH = [f"saved_{i}" for i in range(500)]
+                summary = (await client.get("/monitor-summary")).json()
+                assert summary["capacity"] == summary["watched"] == 500
+                assert "saved_" not in str(summary)
+                tg.client = Session()
+                capped = (await request()).json()
+                assert capped["qualified"] and not capped["joined_now"]
+                assert "JoinChannelRequest" not in tg.client.calls
+                assert "capacity" in capped["reason"].lower()
+            page = tg.bulletins.sanitize(
+                [
+                    SimpleNamespace(
+                        id=7,
+                        date=datetime.now(timezone.utc),
+                        raw_text="Security researchers confirmed a new ransomware campaign. See https://example.invalid/test",
+                    ),
+                    SimpleNamespace(id=6, noforwards=True, raw_text="Protected post"),
+                    SimpleNamespace(
+                        id=5,
+                        date=datetime.now(timezone.utc),
+                        raw_text="password=example and public ransomware keyword",
+                    ),
+                ],
+                "cti_fixture",
+                8,
+            )
+            assert page["before"] == 5 and len(page["rows"]) == 1
+            assert "example.invalid" not in str(page) and "cti_fixture" not in str(page)
             for call in tg.save_matched_leak.call_args_list:
                 post = call.args[0]
                 assert post["evidence"]["forward_origin"]["message_id"] == post["message_id"]

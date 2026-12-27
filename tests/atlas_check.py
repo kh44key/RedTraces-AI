@@ -37,7 +37,8 @@ with sync_playwright() as p:
  pg.get_by_role("button",name="Try example").click()
  pg.get_by_role("button",name="Analyze post",exact=False).click()
  pg.locator('.si-ai output').filter(has_text='CTI relevant').wait_for(timeout=26000)
- pg.locator('.si-ai textarea').fill('Our staff attended a summer picnic on the weekend.')
+ assert 'Threshold 0.53' in pg.locator('.si-ai output').inner_text()
+ pg.get_by_role("button",name="Routine example",exact=True).click()
  pg.locator('.si-tools button').first.click()
  pg.locator('.si-ai output').filter(has_text='Low relevance').wait_for(timeout=26000)
  assert pg.locator('.si-metric').count()==0
@@ -110,6 +111,21 @@ with sync_playwright() as p:
     cards=pg.locator('[data-assessment="ai"]')
     cards.first.wait_for(timeout=25000)
     assert pg.get_by_label("Approved public handle").is_visible()
+    if Path("outputs/dashboard-static/telegram-review.json").exists():
+     pg.get_by_label("Channel review totals").wait_for()
+     assert str(json.loads(Path("outputs/dashboard-static/telegram-review.json").read_text())["capacity"]) in pg.locator('.cr-stats').inner_text()
+     pg.get_by_label('Presentation mode').check()
+     assert pg.get_by_label('Approved public handle').count()==0
+     assert '@' not in pg.locator('.rt-live-qualification').inner_text()
+     pg.get_by_label('Assessment filter').select_option(label='New joins')
+     if cards.count():
+      assert 'Verified member' in cards.first.inner_text()
+      cards.first.get_by_text('Show AI decisions').click()
+      evidence=cards.first.locator('.cr-scroll tbody tr')
+      assert 5<=evidence.count()<=20
+      assert evidence.filter(has_text='Pass').count()>=3
+      print('New join and per-post evidence verified',evidence.count())
+     pg.get_by_label('Assessment filter').select_option(label='Verified members')
     verified=cards.filter(has_text="Verified member").count()
     assert verified>=2
     print('Verified memberships displayed',verified)

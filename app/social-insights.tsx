@@ -112,16 +112,19 @@ export function LocalAnalyzer(){
     if(typeof data.model!=="string"||!data.model.includes("v4"))throw new Error();
     const label=({relevant:"CTI relevant",low_relevance:"Low relevance",irrelevant:"Low relevance",not_relevant:"Low relevance",manual_review:"Analyst review",not_evaluated:"Enter a longer English post"} as Record<string,string>)[data.label];
     if(!label)throw new Error();
-    setResult(label+" · "+data.model);
+    const detail=data.available===true&&Number.isFinite(data.margin)&&Number.isFinite(data.threshold)
+      ? " · Score "+(data.threshold+data.margin).toFixed(4)+" · Threshold "+data.threshold.toFixed(2) : "";
+    setResult(label+" · "+data.model+detail);
    }catch{setResult("No prediction returned. Try again.")}finally{setBusy(false)}
  };
  return <section id="local-analyzer" className="ax-block si-ai">
    <div className="ax-titlebar"><div><small>ON-DEVICE AI · ENGLISH</small><h2>Threat relevance</h2></div>
    </div>
-   <p>Check a public post with the local SecureBERT ensemble. This estimates cybersecurity relevance. An analyst verifies the claim.</p>
+   <p>Run the local SecureBERT ensemble on an English post. The score measures CTI relevance. It cannot verify a claim.</p>
    <textarea aria-label="Public post to classify" maxLength={4000} disabled={busy} value={text} onChange={e=>{edit(e.target.value);setResult("")}} placeholder="Paste an English public post…"/>
    <div className="si-tools"><button onClick={run} disabled={!text.trim()||busy}>{busy?"Analyzing…":"Analyze post ↗"}</button>
     <button disabled={busy} onClick={()=>{edit("A security advisory reports a ransomware incident and recommends installing a patch.");setResult("")}}>Try example</button>
+    <button disabled={busy} onClick={()=>{edit("Our staff attended a summer picnic on the weekend.");setResult("")}}>Routine example</button>
     <button disabled={busy||!text} onClick={()=>{edit("");setResult("")}}>Clear</button></div>
    <output aria-live="polite">{result}</output>
  </section>;

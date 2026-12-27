@@ -25,8 +25,10 @@ from telethon.errors import (
 )
 from telethon.tl.functions.channels import JoinChannelRequest, GetParticipantRequest
 from telethon.errors import UserNotParticipantError
-from telegram_decisions import allowed_handles, classify_sample, verify_or_join, predict
+from telegram_decisions import allowed_handles, classify_sample, verify_or_join, predict, monitored_limit
+from telethon.errors import ChannelsTooMuchError, UserChannelsTooMuchError, InviteRequestSentError, PeerFloodError
 from telegram_forward import forward_evidence
+import telegram_bulletins as bulletins
 import httpx
 from telethon.tl.functions.messages import ImportChatInviteRequest
 from telegram_intelligence import relevant as cti_relevant, extract as extract_observables
@@ -387,14 +389,24 @@ async def monitor_existing_session():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = None
+    reader = None
     if get_secret("TELEGRAM_ENABLED", "false").lower() == "true":
         if API_ID and API_HASH:
             task = asyncio.create_task(monitor_existing_session())
+            if bulletins.SPOOL.is_dir():
+                reader = asyncio.create_task(bulletins.serve(
+                    lambda: client if collector_state["status"] == "online" else None,
+                    get_db_connection,
+                ))
         else:
             collector_state.update(status="offline", note="Set TELEGRAM_API_ID and TELEGRAM_API_HASH.")
     try:
         yield
     finally:
+        if reader:
+            reader.cancel()
+            with suppress(asyncio.CancelledError):
+                await reader
         if task:
             task.cancel()
             with suppress(asyncio.CancelledError):
@@ -479,6 +491,20 @@ class QualifyRequest(BaseModel):
 
 
 qualification_lock = asyncio.Lock()
+MONITOR_LIMIT = monitored_limit(os.getenv("REDTRACES_TELEGRAM_MAX_CHANNELS"))
+
+
+@app.get("/monitor-summary")
+async def monitor_summary():
+    configured = allowed_handles(os.getenv("REDTRACES_TELEGRAM_CHANNELS", ""))
+    watched = {h.lower() for h in CHANNELS_TO_WATCH}
+    return {
+        "configured": len(configured),
+        "capacity": MONITOR_LIMIT,
+        "watched": len(watched),
+        "approved_watched": len(configured & watched),
+        "online": collector_state["status"] == "online",
+    }
 
 
 @app.get("/source-assessments")
@@ -487,9 +513,13 @@ async def source_assessments():
     cursor = conn.cursor(dictionary=True)
     try:
         cursor.execute("SELECT result FROM source_assessments ORDER BY assessed_at DESC")
-        return [json.loads(r["result"]) if isinstance(r["result"], str) else r["result"] for r in cursor.fetchall()]
+        return [
+            json.loads(r["result"]) if isinstance(r["result"], str) else r["result"]
+            for r in cursor.fetchall()
+        ]
     finally:
-        cursor.close(); conn.close()
+        cursor.close()
+        conn.close()
 
 
 @app.post("/qualify-channel")
@@ -502,6 +532,11 @@ async def qualify_channel(req: QualifyRequest):
         raise HTTPException(409, "An authenticated Telegram session is required.")
     if handle.lower() not in allowed_handles(os.getenv("REDTRACES_TELEGRAM_CHANNELS", "")):
         raise HTTPException(403, "Only configured public broadcasts can be assessed.")
+    if (bulletins.SPOOL/"halted").exists():
+        raise HTTPException(429,"Telegram paused this account.")
+    delay=bulletins.cooldown()
+    if delay:
+        raise HTTPException(429,"Telegram requested a pause.",headers={"Retry-After":str(delay)})
     if qualification_lock.locked():
         raise HTTPException(409, "Another source assessment is running. Retry later.")
     async with qualification_lock:
@@ -539,7 +574,7 @@ async def qualify_channel(req: QualifyRequest):
                 result,
                 req.join_if_relevant,
                 tracked,
-                len(CHANNELS_TO_WATCH) < 20,
+                len({h.lower() for h in CHANNELS_TO_WATCH}) < MONITOR_LIMIT,
                 lambda: verified_member(session, entity),
                 join,
             )
@@ -577,9 +612,25 @@ async def qualify_channel(req: QualifyRequest):
                 conn.close()
             return result
         except FloodWaitError as e:
+            bulletins.pause(e.seconds)
             raise HTTPException(
-                429, f"Telegram requested a wait of {e.seconds} seconds; stop and retry later."
+                429, "Telegram requested a pause.", headers={"Retry-After": str(e.seconds)}
             )
+        except (ChannelsTooMuchError, UserChannelsTooMuchError):
+            raise HTTPException(409, "Telegram membership limit reached.")
+        except PeerFloodError:
+            if bulletins.SPOOL.is_dir():
+                (bulletins.SPOOL/"halted").touch()
+            raise HTTPException(429, "Telegram paused this account.")
+        except InviteRequestSentError:
+            raise HTTPException(409, "Approval pending. No membership confirmed.")
+        except (
+            UsernameInvalidError,
+            UsernameNotOccupiedError,
+            ChannelPrivateError,
+            ChannelInvalidError,
+        ):
+            raise HTTPException(422, "Public channel not available.")
         except HTTPException:
             raise
         except Exception as e:
@@ -609,6 +660,9 @@ async def add_channel(req: AddChannelRequest):
     identifier, is_private = parse_link(req.link)
     if not identifier or (not is_private and not re.fullmatch(r"[A-Za-z0-9_]{5,32}", identifier)):
         raise HTTPException(422, "Use a valid Telegram channel username or invite link.")
+    watched = {h.lower() for h in CHANNELS_TO_WATCH}
+    if identifier.lower() not in watched and len(watched) >= MONITOR_LIMIT:
+        raise HTTPException(409, "Monitoring capacity reached.")
     if collector_state["status"] != "online":
         if is_private:
             raise HTTPException(409, "Private invite links require an authenticated Telegram session.")
