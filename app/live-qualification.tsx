@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
+import {ChannelStories, ModelStory} from "./review-lab";
 import { apiRows } from "./live-data";
 import { ReviewCards, ReviewSnapshot, type ChannelAudit as Assessment } from "./channel-review";
-export default function LiveQualification({base}:{base:string}) {
+export default function LiveQualification({base,stories=false}:{base:string;stories?:boolean}) {
   const [rows,setRows]=useState<Assessment[]>([]);
   const [online,setOnline]=useState(false);
-  const [present,setPresent]=useState(false);
+  const [present,setPresent]=useState(stories);
   const [handle,setHandle]=useState("");
   const [pending,setPending]=useState(false);
   const [feedback,setFeedback]=useState("");
@@ -58,6 +59,7 @@ export default function LiveQualification({base}:{base:string}) {
       <p role="status">{present?"Presentation mode hides handles and membership controls.":feedback||state||"Assessment alone leaves membership unchanged."}</p></div>
       <img src="/images/evidence-prisms.jpg" alt="" width="1200" height="600" loading="lazy" /></div>
     <ReviewSnapshot/>
+    {stories&&<><ChannelStories rows={modelRows} present={present}/><ModelStory/></>}
     <ReviewCards rows={modelRows} online={online} pending={pending} check={check} present={present} setPresent={setPresent}/>
     {!present&&previous.length>0&&<details><summary>Earlier rule-based checks ({previous.length})</summary>
       <div className="rt-connection-grid">{previous.map(r=><article className="rt-connection-card" key={r.name}>

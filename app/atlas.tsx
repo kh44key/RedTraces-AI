@@ -5,6 +5,7 @@ import {gsap} from "gsap";
 import {ScrollTrigger} from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import s from "./source-snapshot.json";
+import v13 from "./social-v13.json";
 import {downloadFile,type Signal} from "./intelligence-data";
 const n=(v:number)=>v.toLocaleString("en-US");
 const pct=(v:number)=>(v*100).toFixed(2)+"%";
@@ -85,7 +86,9 @@ export function Ribbon({view,signals,go}:{view:string;signals:Signal[];go:Go}){
   falseflag:[n(rm.archive),"historical ransomware claims · attribution unverified","library"],
   darkweb:[n(rm.posts),"posts in the incident archive","library"],
   forums:[n(rm.archive),"historical ransomware claims","library"],
-  noise:[pct(s.evaluation.results[0].accuracy),"Social v6 validation accuracy","benchmarks"],
+  noise:[n(subset.filter(row=>row.aiRelevance==="Low relevance").length),"low relevance decisions","decisions"],
+  priority:[n(linked),"records with observable evidence","iocs"],
+  decisions:[n(s.telegram.public),"configured public handles","qualification"],
   risk:[n(s.kev.ransom),"KEV records with ransomware use","library"],
   iocs:[n(s.unique),"distinct normalized indicators","library"],
   confidence:[n(s.kev.linked),"CVE matches in KEV","library"],
@@ -103,14 +106,18 @@ export function OverviewLinks({go}:{go:Go}){
  ].map(([title,num,unit,target])=><button className="ax-link" key={title} onClick={()=>go(target)}><span>{title} <b>↗</b></span><strong>{num}</strong><small>{unit}</small></button>)}</div>
 }
 export function Benchmarks(){
- const rows=s.evaluation.results;
- return <section className="ax-block"><div className="ax-titlebar"><div><small>REUSED VALIDATION · {stamp}</small><h2>Social classification</h2></div>
- <button onClick={()=>downloadFile("validation.json",JSON.stringify(s.evaluation,null,2))}>Export metrics ↓</button></div>
+ const [newOnly,choose]=useState(false);
+ const all=[...s.evaluation.results,...v13.results].sort((a,b)=>b.correct-a.correct||b.tp-a.tp);
+ const rows=newOnly?v13.results:all;
+ return <section className="ax-block"><div className="ax-titlebar"><div><small>REUSED VALIDATION · {n(all.length)} COMPARISONS</small><h2>Social classification</h2></div>
+ <button onClick={()=>downloadFile("validation.json",JSON.stringify({...s.evaluation,results:all,v13_vocabulary_only:v13.vocabulary_only},null,2))}>Export metrics ↓</button></div>
  <p>{n(s.evaluation.validation)} evaluation records · 100% coverage. Social v6 is the frozen reference. Social v12 tested {n(s.evaluation.approved)} approved examples alongside {n(s.evaluation.weak_cti.retained)} machine-labeled CTI summaries at reduced weight. Social v11 used separate phishing and spam classifiers.</p>
- <div className="ax-summary"><span>Highest accuracy<b>{pct(rows[0].accuracy)}</b></span><span>Correct decisions<b>{n(rows[0].correct)} / 2,215</b></span><span>Threat recall<b>{pct(rows[0].recall)}</b></span><span>Accuracy goal<b>92%</b></span></div>
+ <p>Social v13 uses {n(v13.supervised)} approved training examples. A separate model learns its vocabulary from an additional {n(v13.vocabulary_only)} masked texts. Synthetic examples supplied no threat labels. Only the 533 difficult decisions were eligible for a second pass.</p>
+ <div className="si-tools"><button type="button" aria-pressed={!newOnly} onClick={()=>choose(false)}>All comparisons ({all.length})</button><button type="button" aria-pressed={newOnly} onClick={()=>choose(true)}>Social v13 ({v13.results.length})</button></div>
+ <div className="ax-summary"><span>Highest accuracy<b>{pct(rows[0].accuracy)}</b></span><span>Correct decisions<b>{n(rows[0].correct)} / 2,215</b></span><span>Threat recall<b>{pct(rows[0].recall)}</b></span><span>Target<b>Above 90%</b></span></div>
  <div className="ax-scroll" tabIndex={0} aria-label="Validation comparisons"><table><thead><tr>{["Experiment","Accuracy","Recall","Precision","F1","FP","FN","Fixed","Broken","Net","Business FP","TP","Hard / 533","Hard TP"].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.map(r=><tr key={r.name}><td>{r.name}</td><td>{pct(r.accuracy)}</td><td>{pct(r.recall)}</td><td>{pct(r.precision)}</td><td>{pct(r.f1)}</td><td>{r.fp}</td><td>{r.fn}</td><td>{r.fixed}</td><td>{r.broken}</td><td>{r.net}</td><td>{r.business_fp}</td><td>{r.tp}</td><td>{r.difficult}</td><td>{r.difficult_tp}</td></tr>)}</tbody></table></div>
- <p>All comparisons use the same 2,215 records. The original criterion was above 90% accuracy with at least 886 true positives. The next goal is 92%. Field performance requires fresh evaluation.</p></section>
+ <p>All comparisons use the same 2,215 records. The original criterion was above 90% accuracy with at least 886 true positives. Field performance requires fresh evaluation.</p></section>
 }
 type Sheet=typeof s.sheets[number];
 type Preview=[string,string,number];

@@ -13,12 +13,14 @@ import {AtlasHero,ProjectMenu,Library,Benchmarks,OverviewLinks,Ribbon,useAtlasMo
 import {SocialMix, LocalAnalyzer, useTelegramProgress, SecurityTopics} from "./social-insights";
 import { WatchDesk, Corroboration, ResponseReadiness, ArtifactDesk, FeedStatus } from "./evidence-views";
 import LiveConnections from "./live-connections";
+import {rankEvidence} from "./review-policy";
+import {EvidenceQueue,Explanation,ImportedPairs,SavedNews} from "./review-lab";
 import LiveQualification from "./live-qualification";
 import FalseFlagReview from "./false-flag-review";
 import DarkWebClaims from "./darkweb-claims";
 import Investigations from "./investigations";
 import IOCReputation from "./ioc-reputation";
-import { apiRows, normalizeLiveSignal, indicatorsFromSignals, uniqueLiveSignals } from "./live-data";
+import { attachIndexedScores, apiRows, normalizeLiveSignal, indicatorsFromSignals, uniqueLiveSignals } from "./live-data";
 import {
   Connections,
   ModuleView,
@@ -50,6 +52,8 @@ type View =
   | "signals"
   | "watchlists"
   | "qualification"
+  | "decisions"
+  | "priority"
   | "tracing"
   | "iocs"
   | "stix"
@@ -86,6 +90,8 @@ const menu: { section: string; items: [View, string, string][] }[] = [
     section: "INTELLIGENCE",
     items: [
       ["iocs", "IOC explorer", "scan"],
+      ["decisions", "AI decisions", "layers"],
+      ["priority", "Priority scoring", "target"],
       ["qualification", "Source qualification", "check"],
       ["tracing", "Forward tracing", "branch"],
       ["noise", "Noise filtering", "filter"],
@@ -130,6 +136,8 @@ const descriptions: Partial<Record<View, string>> = {
   benchmarks: "Compare threat detection on the same evaluation records.",
   signals: "Collected content with its source, context and review status.",
   watchlists: "Give your investigations a focus, not just a keyword.",
+  decisions: "Compare confirmed Telegram joins with skipped broadcasts and test SecureBERT.",
+  priority: "See which posts deserve attention and how each score was calculated.",
   qualification: "Inspect content relevance before deciding what to monitor.",
   tracing: "Follow visible forwarding evidence. Never invent missing hops.",
   iocs: "Extracted observables are a starting point, not proof of compromise.",
@@ -974,7 +982,7 @@ function RelevanceCheck({ signal, endpoint }: { signal: Signal; endpoint: string
       if (!["localhost", "127.0.0.1", "[::1]"].includes(api.hostname)) throw Error();
       const response = await fetch(new URL("/api/ai/classify", api), {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: signal.text, language: "en", profile: social ? "social" : "report" }),
+        body: JSON.stringify({ text: signal.text, language: "en", profile: social ? "v4" : "report" }),
         signal: AbortSignal.timeout(10000),
       });
       if (!response.ok) throw Error();
@@ -982,7 +990,7 @@ function RelevanceCheck({ signal, endpoint }: { signal: Signal; endpoint: string
       const label = prediction.label === "relevant" ? "CTI relevant" : "Low relevance";
       setResult(prediction.label === "not_evaluated" ? "Not evaluated: insufficient English text."
         : prediction.margin == null ? "Model unavailable. Review manually."
-        : label + " · " + prediction.model + " · margin " + prediction.margin.toFixed(2)
+        : label + " · " + prediction.model + " · score " + (prediction.margin+prediction.threshold).toFixed(4)
           + " / threshold " + prediction.threshold.toFixed(2) + " (not a probability)");
     } catch {
       setResult("Could not classify locally. Check the core API or review manually.");
@@ -1025,7 +1033,7 @@ export default function IntelligenceConsole() {
   const [aiText, setAiText] = useState("");
   const inferenceOnly = import.meta.env.VITE_LOCAL_INFERENCE_ONLY === "1";
   const fullCollection = !demo && !days && !query && platform === "All platforms";
-  const [aiProfile, setAiProfile] = useState(inferenceOnly ? "social" : "report");
+  const [aiProfile, setAiProfile] = useState(inferenceOnly ? "social" : "v4");
   const lastFeed = useRef<{ path: string; rows: Signal[]; time: string } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiResult, setAiResult] = useState<{
@@ -1170,6 +1178,8 @@ export default function IntelligenceConsole() {
         return null;
       }
     };
+    const indexedScores=fetch("/indexed-ai.json",{cache:"no-store",signal:controller.signal})
+      .then(r=>r.ok?r.json():null).catch(()=>null);
     const core = urls.telegram.replace(/\/$/, "");
     const collected = async (platformName: string) => {
       const pageSize = 5000;
@@ -1220,12 +1230,12 @@ export default function IntelligenceConsole() {
         get(
           urls[s].replace(/\/$/, "") +
             (s === "forums"
-              ? "/api/data?limit=150&period=all"
-              : "/leaks?limit=1000"),
+              ? "/api/data?limit=1000&period=all"
+              : "/leaks?limit=5000"),
           s,
         ),
       ),
-    ]).then(([messages, iocs, artifacts, noise, siem, telegram, ...social]) => {
+    ]).then(async ([messages, iocs, artifacts, noise, siem, telegram, ...social]) => {
       if (!alive) return;
       type Row = Record<string, unknown>;
       next.signals = apiRows(messages).map((r: Row, i: number) =>
@@ -1256,6 +1266,8 @@ export default function IntelligenceConsole() {
         .map((r, i) => normalizeLiveSignal(r, "Telegram", i)));
       next.signals = uniqueLiveSignals(next.signals)
         .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+      next.signals=await attachIndexedScores(next.signals,await indexedScores);
+      if(!alive)return;
       next.indicators = (iocs?.items || []).map((r: Row) => ({
         id: String(r.stix_id),
         value: String(r.ioc_value),
@@ -1308,6 +1320,7 @@ export default function IntelligenceConsole() {
     () => filterPeriod(data.signals, days),
     [data.signals, days],
   );
+  const ranking=useMemo(()=>rankEvidence(baseSignals, Date.now()),[baseSignals]);
   const signals = baseSignals.filter(
     (s) =>
       (platform === "All platforms" || s.platform === platform) &&
@@ -1315,15 +1328,16 @@ export default function IntelligenceConsole() {
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
-  const indicators = filterPeriod(data.indicators, days).filter((i) =>
+  const selected=new Set(signals.map(r=>r.id));
+  const findings=ranking.findings.filter(r=>selected.has(r.signal.id));
+  const indicators = filterPeriod(data.indicators, days).map(i=>i.score==null && ranking.observable.has(i.value)
+    ? {...i,score:ranking.observable.get(i.value)!} : i).filter((i) =>
     `${i.value} ${i.type} ${i.source}`
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
   const sources = countsBy(signals, (s) => s.source);
-  const high = signals.filter(
-    (s) => s.severity === "High" || s.severity === "Critical",
-  ).length;
+  const high = findings.filter(r=>r.score>=50).length;
   const label =
     menu.flatMap((m) => m.items).find((x) => x[0] === view)?.[1] || view;
   const detailSignal = (s: Signal) =>
@@ -1337,6 +1351,7 @@ export default function IntelligenceConsole() {
             <Pill>{s.platform}</Pill>
             <Pill>{reviews[s.id] || s.status}</Pill>
           </div>
+          {!demo&&<Explanation row={ranking.byId.get(s.id)}/>}
           <p className="rt-evidence-text">{s.text}</p>
           <dl className="rt-dl">
             <dt>Source</dt>
@@ -1352,10 +1367,10 @@ export default function IntelligenceConsole() {
             </dd></>}
             <dt>Forward origin</dt>
             <dd>{s.forwardedFrom || (s.forwardHidden?"Origin hidden or unavailable":"No forwarding reference recorded")}</dd>
-            {s.aiRelevance&&<><dt>Local AI relevance</dt><dd>{s.aiRelevance}</dd></>}
+            {s.aiRelevance&&<><dt>Local AI relevance</dt><dd>{s.aiRelevance}{s.aiScore!=null?" · "+s.aiScore.toFixed(4)+" / threshold 0.53":""}</dd></>}
           </dl>
           {s.platform === "Telegram" && <p className="rt-footnote">Local AI checks relevance on configured public broadcasts. A relevance label does not verify the reported incident.</p>}
-          {!demo && s.platform !== "Telegram" && !s.platform.startsWith("Dark") && <RelevanceCheck key={s.id} signal={s} endpoint={urls.telegram} />}
+          {!demo && !s.platform.startsWith("Dark") && <RelevanceCheck key={s.id} signal={s} endpoint={urls.telegram} />}
           <h3>Extracted observables</h3>
           {s.indicators.length ? (
             s.indicators.map((i) => (
@@ -1444,7 +1459,8 @@ export default function IntelligenceConsole() {
                 <small>{s.source}</small>
               </td>
               <td>
-                <Pill tone={s.severity.toLowerCase()}>{s.severity}</Pill>
+                {demo?<Pill tone={s.severity.toLowerCase()}>{s.severity}</Pill>:<b>{ranking.byId.get(s.id)?.score} / 100</b>}
+                <small>{s.collectionKind}{s.aiScore!=null?" · AI "+s.aiScore.toFixed(4):""}</small>
               </td>
               {!compact && <td className="rt-muted">{timeAgo(s.date)}</td>}
               <td>
@@ -1564,7 +1580,9 @@ export default function IntelligenceConsole() {
     </div>
   );
   let content: ReactNode;
-  if (view === "library") content = <Library query={query}/>;
+  if (view === "library") content = <><Library query={query}/><ImportedPairs/></>;
+  else if (view==="decisions") content=<><LiveQualification key="decisions" base={urls.telegram} stories/><LocalAnalyzer/></>;
+  else if (view==="priority") content=<EvidenceQueue mode="priority" rows={findings} inspect={detailSignal}/>;
   else if (view === "benchmarks") content = <Benchmarks/>;
   else if (view === "overview")
     content = (
@@ -1582,7 +1600,7 @@ export default function IntelligenceConsole() {
           <Stat
             label="High-priority signals"
             value={high}
-            sub="Ready for analyst review"
+            sub="Review priority of 50 or above"
             icon="shield"
             index={1}
           />
@@ -1711,7 +1729,7 @@ export default function IntelligenceConsole() {
       </Panel>
     );
   else if (!demo && view === "qualification")
-    content = <LiveQualification base={urls.telegram} />;
+    content = <LiveQualification key="qualification" base={urls.telegram} />;
   else if (!demo && view === "tracing") {
     const telegram = signals.filter(s => s.platform === "Telegram");
     const visible = telegram.filter(s => s.forwardedFrom);
@@ -1887,7 +1905,7 @@ export default function IntelligenceConsole() {
           }
           sub={
             view === "risk"
-              ? "Scores appear only when supplied by a connected scoring service. Missing scores are not fabricated."
+              ? "Each observable inherits the highest review priority among its linked posts in this period. Case scoring uses separate evidence."
               : view === "confidence"
                 ? "Sightings show repeated observations, not proof of maliciousness. Confidence requires a connected scoring service."
                 : "An extracted domain, URL or IP is not automatically malicious."
@@ -2015,11 +2033,12 @@ export default function IntelligenceConsole() {
     content = (
       <>
         {!inferenceOnly && <>
+        {!demo&&<><EvidenceQueue mode="noise" rows={findings} inspect={detailSignal}/><SavedNews/></>}
         <div className="rt-stats three">
           <Stat
             label="Processed messages"
             value={data.noise.processed}
-            sub="Pipeline lifetime counters"
+            sub="Separate collector counters since reset"
             icon="layers"
           />
           <Stat
@@ -2044,7 +2063,7 @@ export default function IntelligenceConsole() {
               {Object.entries(data.noise.reasons).map(([reason, n]) => (
                 <button
                   key={reason}
-                  onClick={() => setNoiseFilter(reason)}
+                  disabled={!demo} onClick={() => setNoiseFilter(reason)}
                   className={noiseFilter === reason ? "active" : ""}
                 >
                   <span>{reason}</span>
@@ -2118,10 +2137,9 @@ export default function IntelligenceConsole() {
                   </select>
                 </label>
                 {aiProfile === "v4" && data.noise.relevance_model.v4?.available && <div className="rt-step-list">
-                  <div><span>01</span><b>Full benchmark accuracy</b><Pill>{(100*data.noise.relevance_model.v4.test_accuracy).toFixed(2)}%</Pill></div>
-                  <div><span>02</span><b>Relevant recall</b><Pill>{(100*data.noise.relevance_model.v4.test_relevant_recall).toFixed(2)}%</Pill></div>
-                  <div><span>03</span><b>Historical English posts</b><Pill>{data.noise.relevance_model.v4.test_rows.toLocaleString()}</Pill></div>
-                  <p className="rt-footnote">All CyberTweets benchmark posts were scored. The API skips unsupported languages and very short text. Live-feed accuracy is unmeasured.</p>
+                  <div><span>01</span><b>English social post classifier</b><Pill>SecureBERT ensemble</Pill></div>
+                  <div><span>02</span><b>Relevance threshold</b><Pill>0.53</Pill></div>
+                  <p className="rt-footnote">Short or unsupported posts need a manual check. Use AI decisions to inspect Telegram samples.</p>
                 </div>}
                 {aiProfile === "review" && <div className="rt-step-list">
                   <div><span>01</span><b>Full benchmark accuracy · 2,550 posts</b><Pill>84.75%</Pill></div>
@@ -2159,6 +2177,7 @@ export default function IntelligenceConsole() {
             <Empty title="Model status unavailable" text="Start the core API and check its AI status before relying on classification." />
           )}
         </Panel>
+        {!demo&&!inferenceOnly&&<ImportedPairs/>}
         {demo && (
           <Panel
             title="Decision inspection"
@@ -2575,8 +2594,13 @@ export default function IntelligenceConsole() {
       </Panel>
     ) : (
       <>
-      {view==="telegram"&&<SecurityTopics/>}
+      {view==="telegram"&&<><SecurityTopics/><SavedNews/></>}
       <FeedStatus label={p} rows={signals.filter(s=>s.platform===p)} />
+      {["facebook","instagram","twitter"].includes(view)&&<EvidenceQueue key={p} mode="source" rows={findings.filter(r=>r.signal.platform===p)} inspect={detailSignal}/>}
+      <Panel title={p+" · stored evidence"} sub="All loaded records, newest first. Indexed results are search leads, separate from direct posts.">
+        {signalTable(signals.filter(s=>s.platform===p))}
+      </Panel>
+      <details className="rt-panel"><summary>Collector controls and diagnostics</summary>
       <div className="rt-legacy">
         <ModuleView
           key={view + urls[view as Source]}
@@ -2584,9 +2608,7 @@ export default function IntelligenceConsole() {
           url={urls[view as Source]}
         />
       </div>
-      <Panel title={p+" · stored evidence"} sub="Historical and recent records from connected stores, ordered by source date.">
-        {signalTable(signals.filter(s=>s.platform===p).slice(0,25))}
-      </Panel>
+      </details>
       </>
     );
   }

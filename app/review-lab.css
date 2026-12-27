@@ -1,0 +1,39 @@
+.rx-panel{
+ --rx-line:#ffffff18;--rx-sub:#b6bac8;--rx-mint:#8be6c2;--rx-red:#ff8592;
+ background:linear-gradient(115deg,#1b1e24,#141519 60%);
+ padding:clamp(16px,2.4vw,28px);border-radius:19px;border:1px solid var(--rx-line);color:#f7f6f5;min-width:0;margin-bottom:20px;
+ font:inherit;font-variant-numeric:tabular-nums;overflow-wrap:anywhere
+}
+.rx-panel p,.rx-panel em,.rx-panel small,.rx-pages span,.rx-reasons small{color:var(--rx-sub,#babdc7);line-height:1.6;font-style:normal}
+.rx-panel p{font-size:14px;margin:10px 0 14px;max-width:95ch}
+.rx-panel h2{font-size:clamp(20px,2vw,27px);letter-spacing:-.035em;margin:3px 0 0;line-height:1.2;color:#fff}
+.rx-head,.rx-pages,.rx-filter,.rx-reasons{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.rx-head{justify-content:space-between}.rx-head small,.rx-case>small{color:var(--rx-mint);font-weight:650;letter-spacing:.095em;font-size:11px}
+.rx-panel button,.rx-panel select{font:inherit;cursor:pointer;color:#eee;border-radius:10px;transition:background .18s,border-color .18s;border:1px solid var(--rx-line);background:#1d1f26;max-width:100%;text-align:start;padding:9px 13px;font-size:13px}
+.rx-panel button:hover:not(:disabled){background:#272932;border-color:#ffffff40}
+.rx-panel button[aria-pressed=true]{background:#4b262e;color:#ffd5d7;border-color:#ff7d8960}
+.rx-panel button:focus-visible,.rx-panel select:focus-visible{outline:2px solid var(--rx-mint);outline-offset:2px}
+.rx-panel button:disabled{cursor:default;opacity:.5}
+.rx-filter{margin:15px 0}.rx-filter b{margin-left:12px}
+.rx-pages{justify-content:flex-end;margin:14px 0 0}.rx-pages span{margin-right:auto;font-size:13px}
+.rx-grid,.rx-cases{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));margin:15px 0}
+.rx-cases{grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+.rx-grid>div,.rx-case{border-radius:14px;background:#0f111599;border:1px solid var(--rx-line);padding:15px;min-width:0}
+.rx-grid b{display:block;font-size:24px;margin-top:5px}.rx-grid small{font-size:13px}
+.rx-case h3{margin:5px 0 16px;font-size:19px}.rx-case>strong{color:#ffe0bc}.rx-case p{font-size:13px}
+.rx-marks{display:flex;gap:4px;margin:12px 0 4px}.rx-marks i{flex:1;height:17px;border-radius:3px;background:#656773}
+.rx-marks i[data-state=pass]{background:var(--rx-mint)}.rx-marks i[data-state=miss]{background:#f4ad6f}
+.rx-pred{font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between;padding:10px 0;border-top:1px solid var(--rx-line)}
+.rx-pred b{color:var(--rx-mint)}
+.rx-panel .rx-row{display:grid;width:100%;align-items:center;grid-template-columns:74px 1fr auto;gap:14px;background:transparent;border:0;border-top:1px solid var(--rx-line);border-radius:0;padding:14px 8px}
+.rx-row>span{min-width:0}.rx-row strong,.rx-row em{display:block;line-height:1.55;font-size:14px}
+.rx-row strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:3px 0}
+.rx-row em,.rx-row small,.rx-badge,.rx-reasons span{font-size:12px}.rx-row>b{font-size:21px}
+.rx-row>b small{font-weight:400}.rx-badge,.rx-reasons span{color:#d9dce5;padding:5px 9px;background:#ffffff09;border:1px solid #ffffff12;border-radius:8px}
+.rx-reasons{margin:12px 0}.rx-reasons small,.rx-reasons b{width:100%}
+[data-level=high]{color:#ff919d}[data-level=mid]{color:#ffbf87}[data-level=low]{color:#a4c9fc}
+.rx-scroll{overflow:auto;max-height:530px;margin-top:16px}.rx-scroll table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}
+.rx-scroll th,.rx-scroll td{padding:11px;border-bottom:1px solid var(--rx-line)}.rx-scroll th{position:sticky;top:0;background:#24262e;color:#d8dcef}
+.rx-details{margin-bottom:17px}.rx-details summary{color:#ff9eab;cursor:pointer;font-size:13px}
+@media(max-width:670px){.rx-panel .rx-row{grid-template-columns:46px minmax(0,1fr);gap:6px}.rx-row>b small{display:block}.rx-badge{grid-column:2;justify-self:start}.rx-grid{grid-template-columns:1fr 1fr}.rx-row strong{white-space:normal}.rx-panel .rx-filter button{padding:8px}.rx-filter b{margin-left:6px}.rx-scroll td{min-width:100px}}
+@media(prefers-reduced-motion:reduce){.rx-panel button{transition:none}}

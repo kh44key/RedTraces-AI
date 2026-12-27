@@ -38,7 +38,7 @@ export function normalizeLiveSignal(r: Row, platform: string, index: number): Si
   const text = String(r.raw_text ?? r.text ?? r.content ?? r.content_snippet ?? r.message ?? r.description ?? r.title ?? "");
   const sourceLabel = String(r.source ?? r.channel ?? r.channel_name ?? r.author_username ?? r.username ?? r.url ?? platform);
   const source = platform === "Telegram" ? sourceLabel.replace(/^@/, "").toLowerCase() : sourceLabel;
-  const date = String(r.posted_at ?? r.message_date ?? r.created_at ?? r.collected_at ?? r.processed_at ?? r.timestamp ?? r.first_seen_utc ?? r.date ?? "");
+  const date = String(r.posted_at ?? r.message_date ?? r.tweet_date ?? r.created_at ?? r.collected_at ?? r.processed_at ?? r.timestamp ?? r.first_seen_utc ?? r.date ?? "");
   // Collector SQL timestamps are UTC, even when they omit the timezone suffix.
   const utcDate = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(date) ? date.replace(" ", "T") + "Z" : date;
   const types: Record<string, string> = {};
@@ -56,7 +56,9 @@ export function normalizeLiveSignal(r: Row, platform: string, index: number): Si
     id: `${platform}-${source}-${String(r.message_id ?? (platform === "Telegram" ? metadata.message_id : undefined) ?? r.tweet_id ?? r.post_id ?? r.id ?? index)}`,
     title: String(r.title ?? r.page_title ?? text ?? "Collected post").slice(0, 110),
     text, source, platform, date: utcDate,
-    publishedAt: String(r.posted_at ?? r.message_date ?? r.created_at ?? r.timestamp ?? r.date ?? ""),
+    collectionKind: metadata.provider==="serper" || r.author_id==="serper-public-index" || String(r.post_id??r.tweet_id??"").startsWith("serper_")
+      ? "Search index" : metadata.provider==="publisher_feed" ? "Publisher feed" : platform==="Auto-discovery" ? "Discovery" : "Collector record",
+    publishedAt: String(r.posted_at ?? r.message_date ?? r.tweet_date ?? r.created_at ?? r.timestamp ?? r.date ?? ""),
     receivedAt: String(r.collected_at ?? r.processed_at ?? r.first_seen_utc ?? ""),
     severity: !r.severity || r.severity === "unknown" ? "Unrated" : String(r.severity), score: null,
     status: "Unreviewed", topic: "Collected content",
@@ -91,6 +93,26 @@ export function uniqueLiveSignals(rows: Signal[]): Signal[] {
     });
   }
   return Array.from(byId.values());
+}
+
+// Only match exact public index text. No record content leaves the browser.
+export async function attachIndexedScores(rows: Signal[], predictions: unknown):Promise<Signal[]> {
+  const document=predictions as {model?:string;values?:Record<string,{label:string;score:number}>};
+  if(document?.model!=="Social v4 · SecureBERT ensemble" || !document.values || !globalThis.crypto?.subtle) return rows;
+  const enc=new TextEncoder();
+  const matched=rows.filter(r=>r.collectionKind==="Search index" && !r.aiRelevance &&
+    ["Facebook","Instagram","X"].includes(r.platform));
+  if (!matched.length) return rows;
+  const byId=new Map<string,Signal>();
+  await Promise.all(matched.map(async row=>{
+    const bytes=await crypto.subtle.digest("SHA-256",enc.encode("indexed-v4\n"+row.text));
+    const key=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+    const result=document.values?.[key];
+    if(!result || !Number.isFinite(result.score) || result.score<0 || result.score>1 ||
+       result.label!==(result.score>=.53?"relevant":"low_relevance"))return;
+    byId.set(row.id,{...row,aiScore:result.score,aiRelevance:result.label==="relevant"?"CTI relevant":"Low relevance"});
+  }));
+  return rows.map(r=>byId.get(r.id)??r);
 }
 
 export function indicatorsFromSignals(signals: Signal[], stored: Indicator[]): Indicator[] {

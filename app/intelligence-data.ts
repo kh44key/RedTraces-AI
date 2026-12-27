@@ -15,6 +15,8 @@ export type Signal = {
   forwardedFrom?: string;
   forwardHidden?: boolean;
   aiRelevance?: string;
+  collectionKind?: string;
+  aiScore?: number;
   publishedAt?: string;
   receivedAt?: string;
   observableTypes?: Record<string, string>;
