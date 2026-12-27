@@ -33,6 +33,22 @@ with sync_playwright() as p:
             pg.wait_for_timeout(400)
             assert pg.evaluate("document.documentElement.scrollWidth") <= w, w
 
+    tab("IOC explorer")
+    evidence = pg.get_by_label("IOC enrichment")
+    evidence.get_by_text("AbuseIPDB", exact=True).wait_for()
+    for item in ("GreyNoise", "VirusTotal", "AlienVault OTX", "RIPEstat", "Spamhaus DROP"):
+        assert evidence.get_by_text(item, exact=True).count()
+    evidence.get_by_text("Refresh evidence", exact=True).click()
+    evidence.get_by_text("Public URL", exact=True).click()
+    assert evidence.get_by_text("URLhaus", exact=True).count()
+    assert evidence.get_by_text("IPQS", exact=True).count()
+    evidence.get_by_text("Public IP", exact=True).click()
+    evidence.get_by_label("Observable").fill("127.0.0.1")
+    evidence.get_by_text("Check provider evidence", exact=True).click()
+    evidence.get_by_role("alert").wait_for()
+    assert "public" in evidence.get_by_role("alert").inner_text()
+    widths()
+    print("Provider evidence, URL mode and private IP block verified")
     tab("AI decisions")
     panel = pg.get_by_label("AI decision comparison")
     panel.locator(".rx-case").nth(1).wait_for()
@@ -96,6 +112,16 @@ with sync_playwright() as p:
         path=str(folder / "experiments.png"),
     )
     print("All 18 v13 rows verified")
+    pg.get_by_text("Social v14 (7)",exact=True).click()
+    assert comparisons.locator("tbody tr").count() == 7
+    pg.get_by_text("Social v14.1 (15)",exact=True).click()
+    assert comparisons.locator("tbody tr").count() == 15
+    assert "Three classes" in comparisons.inner_text()
+    pg.locator(".ax-block").first.screenshot(
+        style=capture_css + " .ax-scroll{max-height:none!important}",
+        path=str(folder / "fresh.png"),
+    )
+    print("All 22 Telegram comparisons verified")
     assert not errors, errors
     print(json.dumps({"javascript_errors": len(errors)}))
     br.close()

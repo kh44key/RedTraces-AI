@@ -26,6 +26,7 @@ from telethon.errors import (
 from telethon.tl.functions.channels import JoinChannelRequest, GetParticipantRequest
 from telethon.errors import UserNotParticipantError
 from telegram_decisions import allowed_handles, classify_sample, verify_or_join, predict, monitored_limit
+from telegram_decisions import preserve_join_time
 from telethon.errors import ChannelsTooMuchError, UserChannelsTooMuchError, InviteRequestSentError, PeerFloodError
 from telegram_forward import forward_evidence
 import telegram_bulletins as bulletins
@@ -541,7 +542,10 @@ async def qualify_channel(req: QualifyRequest):
         raise HTTPException(409, "Another source assessment is running. Retry later.")
     async with qualification_lock:
         try:
-            entity = await client.get_entity(handle)
+            session = client
+            if session is None:
+                raise HTTPException(503, "Telegram is reconnecting.")
+            entity = await session.get_entity(handle)
             if not getattr(entity, "broadcast", False) or not getattr(entity, "username", None):
                 raise HTTPException(
                     422, "Only public broadcast channels are supported by automatic qualification."
@@ -549,7 +553,6 @@ async def qualify_channel(req: QualifyRequest):
             if entity.username.lower() != handle.lower() or getattr(entity, "noforwards", False):
                 raise HTTPException(422, "This broadcast is protected or its handle has changed.")
             handle = handle.lower()
-            session = client
             posts = [
                 m
                 async for m in session.iter_messages(entity, limit=20)
@@ -602,6 +605,24 @@ async def qualify_channel(req: QualifyRequest):
             conn = get_db_connection()
             cursor = conn.cursor()
             try:
+                previous = None
+                if tracked:
+                    # A public handle can change owners. Carry history only when
+                    # the stored numeric channel ID matches without ambiguity.
+                    cursor.execute(
+                        """SELECT a.result FROM source_assessments a
+                           JOIN watched_channels c ON LOWER(c.handle) = a.handle
+                           WHERE a.handle = %s AND c.channel_id = %s
+                           AND NOT EXISTS (SELECT 1 FROM watched_channels old_channel
+                                WHERE LOWER(old_channel.handle) = a.handle
+                                AND old_channel.channel_id <> c.channel_id
+                                AND old_channel.channel_id REGEXP '^[0-9]+$')""",
+                        (handle, str(entity.id)),
+                    )
+                    prior = cursor.fetchone()
+                    if isinstance(prior, (tuple, list)) and prior:
+                        previous = json.loads(prior[0]) if isinstance(prior[0], str) else prior[0]
+                preserve_join_time(result, previous)
                 cursor.execute(
                     "INSERT INTO source_assessments (handle,assessed_at,result) VALUES (%s,%s,%s) ON DUPLICATE KEY UPDATE assessed_at=VALUES(assessed_at),result=VALUES(result)",
                     (handle, result["assessed_at"], json.dumps(result)),
@@ -633,6 +654,8 @@ async def qualify_channel(req: QualifyRequest):
             raise HTTPException(422, "Public channel not available.")
         except HTTPException:
             raise
+        except (OSError, asyncio.TimeoutError, httpx.TransportError) as exc:
+            raise HTTPException(503, "Temporary Telegram connection failure.") from exc
         except Exception as e:
             raise HTTPException(400, f"Source could not be assessed ({type(e).__name__}).")
 

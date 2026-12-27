@@ -18,7 +18,11 @@ services:
       - ./redtraces-core/common/telegram_forward.py:/app/common/telegram_forward.py:ro
   redtraces-api:
     volumes:
+      - ./redtraces-core/common/ioc_auto_enrichment.py:/app/common/ioc_auto_enrichment.py:ro
+      - ./redtraces-core/common/ioc_providers.py:/app/common/ioc_providers.py:ro
+      - ./redtraces-core/common/ioc_reputation.py:/app/common/ioc_reputation.py:ro
       - ./redtraces-core/api/main.py:/app/api/main.py:ro
+      - ./redtraces-core/api/triage.py:/app/api/triage.py:ro
   dashboard:
     command: ["node", "/opt/desk/server.mjs", "/opt/desk/site", "3000"]
     volumes:

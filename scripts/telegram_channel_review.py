@@ -37,6 +37,20 @@ def digest(handle):
     return hashlib.sha256(handle.encode()).hexdigest()
 
 
+def transient_failure(status, detail):
+    """Allow rolling upgrades from the collector's old HTTP 400 wrapper."""
+    if status == 503:
+        return True
+    return status == 400 and detail in {
+        f"Source could not be assessed ({name})."
+        for name in (
+            "TimeoutError", "TimedOutError", "ConnectionError", "OSError",
+            "ConnectionRefusedError", "ConnectionAbortedError", "ConnectionResetError",
+            "BrokenPipeError", "ServerError", "ReadTimeout", "ConnectTimeout",
+        )
+    }
+
+
 def decision(item, apply):
     if item.get("policy") != "public-cti-v1":
         return "unavailable"
@@ -176,6 +190,13 @@ def run(folder, join):
                     break
                 state["wait"] = int(time.time()) + max(60, int(delay) + 10)
                 save("Cooling down")
+                continue
+            if transient_failure(error.code, detail):
+                # Do not mark this channel as unavailable. A disconnect after
+                # sending a join leaves its outcome uncertain until rechecked.
+                state["wait"] = int(time.time()) + 90
+                state["next_join"] = max(state.get("next_join", 0), state["wait"] + 60)
+                save("Reconnecting")
                 continue
             if error.code == 409 and "membership limit" in detail:
                 state["limit"] = True

@@ -64,12 +64,13 @@ def summary(records, scores):
     }
 
 
-def run(source, cache):
+def run(source, cache, through=None):
     with sqlite3.connect(
         source.resolve().as_uri() + "?mode=ro", uri=True, timeout=10
     ) as src:
         rows = src.execute(
-            "select topic,body from posts order by seen desc,id"
+            "select topic,body from posts where (? is null or seen <= ?) order by seen desc,id",
+            (through, through),
         ).fetchall()
     db = sqlite3.connect(cache, timeout=15)
     db.execute(
@@ -132,5 +133,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("private_cache", type=Path)
+    parser.add_argument("--through", help="Inclusive UTC ingestion cutoff in ISO format")
     args = parser.parse_args()
-    run(args.source, args.private_cache)
+    run(args.source, args.private_cache, args.through)

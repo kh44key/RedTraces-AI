@@ -92,11 +92,11 @@ def publish(folder,watch):
             temp.write_text(json.dumps(report)+'\n',encoding='ascii')
             temp.replace(out)
             print(report['checked'],report['telegram'],report['extra'],report['overlap'],flush=True)
-            if not watch or report['paused'] or time.time()-(report['last_check'] or 0)>7200:break
+            if not watch:break
         except Exception as exc:
             if not watch:raise
             print("Refresh unavailable",type(exc).__name__,flush=True)
-            if out.exists() and time.time()-out.stat().st_mtime>900:break
+            # Keep watching through Docker restarts and long collector backoffs.
         time.sleep(65)
 
 if __name__=='__main__':

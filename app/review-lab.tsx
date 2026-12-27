@@ -140,6 +140,7 @@ export function ImportedPairs(){
 
 function channelOutcome(r:ChannelAudit){
   if(r.joined_now&&r.member_verified)return "Joined";
+  if(r.first_joined_at&&r.member_verified)return "Previously joined · latest sample";
   if(r.member_verified)return "Already a member";
   if(r.state==="Needs review")return "Needs review";
   return r.qualified?"Qualified":"Skipped";
@@ -149,7 +150,7 @@ function ChannelCase({r,alias}:{r:ChannelAudit;alias:string}){
   return <article className="rx-case">
     <small>{channelOutcome(r)} · {new Date(r.assessed_at).toLocaleDateString()}</small><h3>{alias}</h3>
     <strong>{r.relevant}/{r.posts} passed both checks</strong>
-    <p>{r.reason} {r.joined_now&&r.member_verified?"Telegram verified membership. "+r.imported+" posts imported.":!r.qualified&&!r.member_verified?"No join requested.":r.membership}</p>
+    <p>{r.reason} {r.joined_now&&r.member_verified?"Telegram verified membership. "+r.imported+" posts imported.":r.first_joined_at&&r.member_verified?"Telegram verified membership. First joined "+new Date(r.first_joined_at).toLocaleDateString()+". This sample is from the most recent check.":!r.qualified&&!r.member_verified?"No join requested.":r.membership}</p>
     <div className="rx-marks" aria-label="Recent post checks">{r.decisions?.map(v=><i key={v.number} data-state={v.passed?"pass":v.margin==null?"skip":"miss"} title={"Post "+v.number+" · "+(v.passed?"Both passed":v.margin==null?"Unscored":"No double match")}/>)}</div>
     <p>Required {Math.max(3,Math.ceil(r.posts*.35))} matches · {r.evaluated} scored · {r.ai_relevant} AI matches</p>
     {top.map(v=><div className="rx-pred" key={v.number}><span>Post #{v.number}</span><b>{(.53+v.margin!).toFixed(4)}</b><span>{v.context?"CTI match":"No CTI match"}</span><strong>{v.passed?"Pass":"Skip"}</strong></div>)}
@@ -159,7 +160,7 @@ function ChannelCase({r,alias}:{r:ChannelAudit;alias:string}){
 
 export function ChannelStories({rows,present}:{rows:ChannelAudit[];present:boolean}){
   const [index,setIndex]=useState(0);
-  const joined=rows.filter(r=>r.joined_now&&r.member_verified);
+  const joined=rows.filter(r=>(r.joined_now||r.first_joined_at)&&r.member_verified).sort((a,b)=>Number(Boolean(b.joined_now))-Number(Boolean(a.joined_now)));
   const skipped=rows.filter(r=>channelOutcome(r)==="Skipped"&&(r.evaluated??0)>=5).sort((a,b)=>b.posts-a.posts);
   const alias=(r:ChannelAudit)=>present?"Broadcast "+String([...rows].sort((a,b)=>a.name.localeCompare(b.name)).indexOf(r)+1).padStart(3,"0"):"@"+r.name;
   const examples=[joined[index%Math.max(1,joined.length)],skipped[index%Math.max(1,skipped.length)]].filter(Boolean);

@@ -58,7 +58,16 @@ def save_batch(db, code, before, reply):
     return added
 
 
+def session_online():
+    try:
+        return request("monitor-summary").get("online") is True
+    except (OSError, ValueError):
+        return False
+
+
 def get_page(code, before):
+    if not session_online():
+        return {"status": "offline"}
     ticket = uuid.uuid4().hex
     persist(
         SPOOL / "request.json", dict(code=code, before=before, ticket=ticket, timestamp=time.time())
@@ -73,7 +82,7 @@ def get_page(code, before):
                 return result
         except (OSError, ValueError, KeyError):
             continue
-    return {"status": "timeout"}
+    return {"status": "timeout" if session_online() else "offline"}
 
 
 def run(directory, goal):
@@ -143,6 +152,11 @@ def run(directory, goal):
             time.sleep(data["delay"] + 5)
         elif data["status"] == "halted":
             break
+        elif data["status"] == "offline":
+            # The connection affects every channel. Never penalize the selected
+            # channel or advance its history cursor while the session is down.
+            time.sleep(30)
+            continue
         else:
             due[code] = now + 600
             print("Page deferred", data["status"], data.get("reason", ""), flush=True)

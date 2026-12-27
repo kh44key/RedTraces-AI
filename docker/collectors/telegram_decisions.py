@@ -23,6 +23,26 @@ def monitored_limit(value):
     return min(500, max(0, number))
 
 
+def preserve_join_time(current, previous):
+    """Keep a confirmed historical join separate from this check's membership."""
+    if (
+        isinstance(previous, dict)
+        and previous.get("policy") == POLICY
+        and previous.get("name") == current.get("name")
+    ):
+        stamp = previous.get("first_joined_at")
+        if not stamp and all(
+            previous.get(k) is True for k in ("joined_now", "member_verified", "tracked", "qualified")
+        ):
+            # Older assessments had only a check timestamp and a per-run flag.
+            stamp = previous.get("assessed_at")
+        if isinstance(stamp, str) and stamp:
+            current["first_joined_at"] = stamp
+            return
+    if all(current.get(k) is True for k in ("joined_now", "member_verified", "tracked", "qualified")):
+        current["first_joined_at"] = current["assessed_at"]
+
+
 def allowed_handles(config):
     result = set()
     for raw in config.split(","):

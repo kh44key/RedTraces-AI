@@ -13,7 +13,7 @@ export type ChannelAudit = {
   name:string; state:string; assessed_at:string; imported:number; reason:string;
   policy?:string; model?:string; posts:number; relevant:number; score:number; evaluated?:number;
   ai_relevant?:number; rule_relevant?:number; member_verified?:boolean; tracked?:boolean;
-  joined_now?:boolean; membership?:string; qualified?:boolean; decisions?:Verdict[];
+  first_joined_at?:string;joined_now?:boolean; membership?:string; qualified?:boolean; decisions?:Verdict[];
 };
 
 function readable(value:number) {
@@ -84,7 +84,7 @@ export function ReviewCards({rows,online,pending,check,present,setPresent}:{
   const options=["All","New joins","Verified members","Qualified","Not qualified","Needs review"];
   const candidates=rows.filter(r=>{
     if(!present&&!r.name.toLowerCase().includes(search.trim().toLowerCase().replace(/^@/,""))) return false;
-    if(filter==="New joins")return r.joined_now;
+    if(filter==="New joins")return r.joined_now||Boolean(r.first_joined_at&&r.member_verified);
     if(filter==="Verified members")return r.member_verified&&r.tracked;
     if(filter==="Qualified")return r.qualified;
     if(filter==="Not qualified")return !r.qualified&&r.state!=="Needs review";
@@ -115,6 +115,7 @@ export function ReviewCards({rows,online,pending,check,present,setPresent}:{
           <div><dt>CTI rule matches</dt><dd>{r.rule_relevant} / {r.posts}</dd></div>
           <div><dt>Passed both checks</dt><dd>{r.relevant} / {r.posts}</dd></div>
           <div><dt>Membership at last check</dt><dd>{r.membership}</dd></div>
+          {r.first_joined_at&&<div><dt>First confirmed join</dt><dd>{new Date(r.first_joined_at).toLocaleDateString()}</dd></div>}
           <div><dt>New posts imported</dt><dd>{r.imported}</dd></div>
         </dl>
         <p>{r.reason}</p><small>Checked {new Date(r.assessed_at).toLocaleString()}</small>

@@ -38,7 +38,8 @@ from api.relevance import router as relevance_router, ai_status
 from common.social_review import review_status
 from fastapi.middleware.gzip import GZipMiddleware
 from api.triage import register as register_triage, refresh_loop
-from common.ioc_reputation import lookup as lookup_ioc_reputation
+from common.ioc_providers import configuration as reputation_configuration, enabled as reputation_enabled
+from common.ioc_auto_enrichment import enrich_one, interval_seconds
 from common.ioc_auto_enrichment import automatic_enrichment_loop
 
 
@@ -1264,15 +1265,18 @@ class IOCReputationRequest(BaseModel):
 @app.post("/api/intelligence/ioc-reputation")
 async def ioc_reputation(payload: IOCReputationRequest) -> dict[str, Any]:
     try:
-        result = await asyncio.to_thread(lookup_ioc_reputation, payload.kind, payload.value)
-        async with AsyncSessionFactory() as session:
-            entry = IocLookupHistory(observable_type=payload.kind, observable=result['observable'], result=result)
-            session.add(entry)
-            await session.commit()
-            result['history_id'] = str(entry.id)
-        return result
+        return await enrich_one(payload.kind, payload.value)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/api/intelligence/ioc-reputation/providers")
+async def ioc_provider_status() -> dict[str, Any]:
+    return {"providers": reputation_configuration(),
+            "automatic": reputation_enabled("IOC_AUTO_ENRICH_ENABLED"),
+            "auto_urls": reputation_enabled("IOC_AUTO_URLS_ENABLED"),
+            "auto_external_ips": reputation_enabled("IOC_AUTO_EXTERNAL_IPS"),
+            "interval_seconds": interval_seconds()}
 
 
 @app.get('/api/intelligence/ioc-reputation/history')

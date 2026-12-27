@@ -102,7 +102,9 @@ with sync_playwright() as p:
      latest=snap['latestTelegram']
      assert latest['database']+latest['history']-latest['overlap']==latest['telegram']
     else:
-     assert len(snap['results'])==58
+     assert len(snap['results'])==80
+     assert sum(r['name'].startswith('v14.1 ') for r in snap['results'])==15
+     assert sum(r['name'].startswith('v14 ') for r in snap['results'])==7
      assert sum(r['name'].startswith('v13 ') for r in snap['results'])==18
      assert sum(r['name'].startswith('v12 ') for r in snap['results'])==10
      assert sum(r['name'].startswith('v11 ') for r in snap['results'])==9

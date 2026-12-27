@@ -6,6 +6,8 @@ import {ScrollTrigger} from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import s from "./source-snapshot.json";
 import v13 from "./social-v13.json";
+import v14 from "./social-v14.json";
+import refresh14 from "./social-v14-refresh.json";
 import {downloadFile,type Signal} from "./intelligence-data";
 const n=(v:number)=>v.toLocaleString("en-US");
 const pct=(v:number)=>(v*100).toFixed(2)+"%";
@@ -106,15 +108,20 @@ export function OverviewLinks({go}:{go:Go}){
  ].map(([title,num,unit,target])=><button className="ax-link" key={title} onClick={()=>go(target)}><span>{title} <b>↗</b></span><strong>{num}</strong><small>{unit}</small></button>)}</div>
 }
 export function Benchmarks(){
- const [newOnly,choose]=useState(false);
- const all=[...s.evaluation.results,...v13.results].sort((a,b)=>b.correct-a.correct||b.tp-a.tp);
- const rows=newOnly?v13.results:all;
+ const [group,choose]=useState("all");
+ const retrieval=v14.results.filter(r=>r.name!=="Frozen v6").map(r=>({...r,name:"v14 · "+r.name})).sort((a,b)=>b.correct-a.correct||b.tp-a.tp);
+ const refreshed=refresh14.results.filter(r=>r.name!=="Frozen v6").map(r=>({...r,name:"v14.1 · "+r.name})).sort((a,b)=>b.correct-a.correct||b.tp-a.tp);
+ const all=[...s.evaluation.results,...v13.results,...retrieval,...refreshed].sort((a,b)=>b.correct-a.correct||b.tp-a.tp);
+ const rows=group==="v14.1"?refreshed:group==="v14"?retrieval:group==="v13"?v13.results:all;
  return <section className="ax-block"><div className="ax-titlebar"><div><small>REUSED VALIDATION · {n(all.length)} COMPARISONS</small><h2>Social classification</h2></div>
- <button onClick={()=>downloadFile("validation.json",JSON.stringify({...s.evaluation,results:all,v13_vocabulary_only:v13.vocabulary_only},null,2))}>Export metrics ↓</button></div>
+ <button onClick={()=>downloadFile("validation.json",JSON.stringify({...s.evaluation,results:all,v13_vocabulary_only:v13.vocabulary_only,v14_screened:v14.screened,v14_policy:v14.policy,v14_refresh_screened:refresh14.screened,v14_refresh_policy:refresh14.policy},null,2))}>Export metrics ↓</button></div>
  <p>{n(s.evaluation.validation)} evaluation records · 100% coverage. Social v6 is the frozen reference. Social v12 tested {n(s.evaluation.approved)} approved examples alongside {n(s.evaluation.weak_cti.retained)} machine-labeled CTI summaries at reduced weight. Social v11 used separate phishing and spam classifiers.</p>
  <p>Social v13 uses {n(v13.supervised)} approved training examples. A separate model learns its vocabulary from an additional {n(v13.vocabulary_only)} masked texts. Synthetic examples supplied no threat labels. Only the 533 difficult decisions were eligible for a second pass.</p>
- <div className="si-switch"><button type="button" aria-pressed={!newOnly} onClick={()=>choose(false)}>All comparisons ({all.length})</button><button type="button" aria-pressed={newOnly} onClick={()=>choose(true)}>Social v13 ({v13.results.length})</button></div>
+ <p>Social v14 looked for similar posts among {n(v14.screened.news_retained)} real Telegram records and {n(v14.screened.templates_retained)} synthetic examples after screening. It used existing model predictions for comparison. Only the original labeled validation data determined accuracy. No model weights changed.</p>
+ <p>Social v14.1 compared binary and three-class models trained on {n(refresh14.policy.approved_train)} approved records. A text rule identified {n(refresh14.screened.training_subclass)} training negatives about promotions, jobs or finance for the third class. The updated retrieval index used {n(refresh14.screened.news_retained)} Telegram posts and {n(refresh14.screened.templates_retained)} synthetic examples. Their model scores supplied context only. The comparison keeps all 1,682 decisions outside the difficult segment fixed.</p>
+ <div className="si-switch"><button type="button" aria-pressed={group==="all"} onClick={()=>choose("all")}>All comparisons ({all.length})</button><button type="button" aria-pressed={group==="v14.1"} onClick={()=>choose("v14.1")}>Social v14.1 ({refreshed.length})</button><button type="button" aria-pressed={group==="v14"} onClick={()=>choose("v14")}>Social v14 ({retrieval.length})</button><button type="button" aria-pressed={group==="v13"} onClick={()=>choose("v13")}>Social v13 ({v13.results.length})</button></div>
  <div className="ax-summary"><span>Highest accuracy<b>{pct(rows[0].accuracy)}</b></span><span>Correct decisions<b>{n(rows[0].correct)} / 2,215</b></span><span>Threat recall<b>{pct(rows[0].recall)}</b></span><span>Target<b>Above 90%</b></span></div>
+ <p>{rows[0].tp<886?"The leading run falls short of the 886 true-positive minimum. ":""}{n(Math.max(0,1994-rows[0].correct))} more correct decisions needed for the accuracy target. The production classifier remains unchanged.</p>
  <div className="ax-scroll" tabIndex={0} aria-label="Validation comparisons"><table><thead><tr>{["Experiment","Accuracy","Recall","Precision","F1","FP","FN","Fixed","Broken","Net","Business FP","TP","Hard / 533","Hard TP"].map(x=><th key={x}>{x}</th>)}</tr></thead>
  <tbody>{rows.map(r=><tr key={r.name}><td>{r.name}</td><td>{pct(r.accuracy)}</td><td>{pct(r.recall)}</td><td>{pct(r.precision)}</td><td>{pct(r.f1)}</td><td>{r.fp}</td><td>{r.fn}</td><td>{r.fixed}</td><td>{r.broken}</td><td>{r.net}</td><td>{r.business_fp}</td><td>{r.tp}</td><td>{r.difficult}</td><td>{r.difficult_tp}</td></tr>)}</tbody></table></div>
  <p>All comparisons use the same 2,215 records. The original criterion was above 90% accuracy with at least 886 true positives. Field performance requires fresh evaluation.</p></section>

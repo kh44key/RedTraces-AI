@@ -22,6 +22,7 @@ from common.db import AsyncSessionFactory
 from common.entities import augment, trained
 from common.models import CollectedMessage, IocLookupHistory, SignalDecision, AptUser
 from common.triage import evidence_row, rank
+from common.ioc_reputation import latest_signals
 from common.sigma_rule_generator import build_sigma_rules, IOCBatch
 from common.siem_pusher import SIEMConfig, push_sigma_rule
 
@@ -65,12 +66,10 @@ async def update_snapshot():
             messages=(await db.scalars(select(CollectedMessage).where(
                 CollectedMessage.platform!="darkweb", ~CollectedMessage.metadata_.has_key("cve_id")
             ).order_by(CollectedMessage.collected_at.desc(),CollectedMessage.id).limit(10000))).all()
-            reputation={}
             lookups=(await db.scalars(select(IocLookupHistory).where(
-                IocLookupHistory.created_at>=now-timedelta(days=7)
+                IocLookupHistory.created_at>=now-timedelta(days=1)
             ).order_by(IocLookupHistory.created_at.desc()).limit(20000))).all()
-            for r in lookups:
-                reputation.setdefault(r.observable,r.result.get("score_reasons",[]))
+            reputation=latest_signals(lookups,now)
         rows,base=await asyncio.to_thread(compute,messages,reputation,now,_cache[3] if _cache else {})
         _cache=(time.monotonic(),rows,now.isoformat(),base)
         return _cache[1:3]
