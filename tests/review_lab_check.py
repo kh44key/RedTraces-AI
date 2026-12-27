@@ -73,11 +73,12 @@ with sync_playwright() as p:
         )
     news = pg.get_by_label("Saved news scoring")
     assert news.locator("tbody tr").count() >= 5
-    news.screenshot(path=str(folder / "saved-news.png"))
+    capture_css = ".rt-topbar,.rt-scroll-progress {visibility:hidden!important}"
+    news.screenshot(style=capture_css, path=str(folder / "saved-news.png"))
     pairs = pg.get_by_label("Synthetic import")
     assert "5,000 pairs" in pairs.inner_text()
     assert pairs.get_by_text("Template AI", exact=True).is_visible()
-    pairs.screenshot(path=str(folder / "import.png"))
+    pairs.screenshot(style=capture_css, path=str(folder / "import.png"))
     pairs.get_by_text("Next", exact=True).click()
     assert pairs.locator("tbody td").first.inner_text() == "#11"
     pairs.locator(".rx-filter button").filter(has_text="Check mapping").click()
@@ -89,7 +90,11 @@ with sync_playwright() as p:
     comparisons = pg.get_by_label("Validation comparisons")
     assert comparisons.locator("tbody tr").count() == 18
     assert "86.91%" in comparisons.locator("tbody tr").first.inner_text()
-    pg.locator(".ax-block").first.screenshot(path=str(folder / "experiments.png"))
+    pg.set_viewport_size({"width": 1800, "height": 1600})
+    pg.locator(".ax-block").first.screenshot(
+        style=capture_css + " .ax-scroll{max-height:none!important}",
+        path=str(folder / "experiments.png"),
+    )
     print("All 18 v13 rows verified")
     assert not errors, errors
     print(json.dumps({"javascript_errors": len(errors)}))
